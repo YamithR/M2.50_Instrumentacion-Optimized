@@ -1,12 +1,13 @@
 # usb_handler.py — Detección y lectura UART del ESP32-S3 (pyserial).
 # Hilo Qt: escanea puertos, envía handshake 0xAA 0x55, espera ACK 0x55 0xAA
-# y luego emite frames binarios parseados a 50 Hz.
+# y luego emite frames binarios parseados a 50 Hz (0xAA) y el estado de
+# calibración a 10 Hz (0xAC).
 
 import time
 
 from PySide6.QtCore import QThread, Signal
 
-from .protocol import Frame, FrameParser, HANDSHAKE, HANDSHAKE_ACK
+from .protocol import CalState, Frame, FrameParser, HANDSHAKE, HANDSHAKE_ACK
 
 _ESP32_VIDS = {0x303A, 0x10C4, 0x1A86, 0x0403}   # Espressif, CP210x, CH340, FTDI
 
@@ -25,6 +26,7 @@ def scan_ports() -> list[str]:
 
 class UsbHandler(QThread):
     frame_received = Signal(Frame)
+    cal_received = Signal(CalState)
     connected = Signal(str)          # nombre del puerto
     disconnected = Signal(str)       # motivo
 
@@ -96,8 +98,11 @@ class UsbHandler(QThread):
             except (OSError, Exception) as e:
                 self.disconnected.emit(f"USB desconectado: {e}")
                 break
-            for frame in parser.feed(data):
-                self.frame_received.emit(frame)
+            for item in parser.feed(data):
+                if isinstance(item, Frame):
+                    self.frame_received.emit(item)
+                else:
+                    self.cal_received.emit(item)
         try:
             ser.close()
         except Exception:

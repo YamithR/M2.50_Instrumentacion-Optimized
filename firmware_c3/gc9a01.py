@@ -83,7 +83,7 @@ class GC9A01(framebuf.FrameBuffer):
                         sck=Pin(sck), mosi=Pin(mosi))
         self._dc = Pin(dc, Pin.OUT, value=0)
         self._cs = Pin(cs, Pin.OUT, value=1)
-        self._rst = Pin(rst, Pin.OUT, value=1)
+        self._rst = Pin(rst, Pin.OUT, value=1) if rst >= 0 else None
         self._bl = Pin(bl, Pin.OUT, value=1) if bl >= 0 else None
 
         self._buf = bytearray(WIDTH * HEIGHT * 2)
@@ -94,6 +94,10 @@ class GC9A01(framebuf.FrameBuffer):
 
     # ── Bajo nivel ─────────────────────────────────────────────────────
     def _hw_reset(self):
+        if self._rst is None:                    # sin pin RST: reset por SW
+            self._cmd(_SWRESET)
+            time.sleep_ms(150)
+            return
         self._rst.value(1)
         time.sleep_ms(10)
         self._rst.value(0)

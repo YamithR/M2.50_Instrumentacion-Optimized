@@ -1,7 +1,8 @@
 # charts_view.py — Gráficas en tiempo real (pyqtgraph):
 #   · ENC_H y ENC_V (cuentas vs tiempo)
 #   · Timeline binario S1/S2/S3
-#   · Métricas: ángulos, frecuencia de frames y latencia
+#   · Métricas: ángulos (360°/CPR del estado de calibración), frecuencia de
+#     frames y latencia
 
 import time
 from collections import deque
@@ -52,6 +53,13 @@ class ChartsView(QGroupBox):
 
         self._last_wall = None
         self._hz_acc = deque(maxlen=50)
+        self._cpr_h = 2400
+        self._cpr_v = 2400
+
+    def set_cpr(self, cpr_h: int, cpr_v: int):
+        """CPR efectivo (cuentas por vuelta) reportado por el ESP32-S3."""
+        self._cpr_h = max(1, cpr_h)
+        self._cpr_v = max(1, cpr_v)
 
     def clear(self):
         for d in (self._t, self._eh, self._ev, self._s1, self._s2, self._s3):
@@ -89,8 +97,8 @@ class ChartsView(QGroupBox):
 
         hz = sum(self._hz_acc) / len(self._hz_acc) if self._hz_acc else 0.0
         lat_ms = (1000.0 / hz / 2) if hz > 1 else 0.0
-        enc_h_deg = f.enc_h * 180 / 1000
-        enc_v_deg = f.enc_v * 45 / 500
+        enc_h_deg = f.enc_h * 360 / self._cpr_h
+        enc_v_deg = f.enc_v * 360 / self._cpr_v
         self._lbl.setText(
-            f"ENC_H: {enc_h_deg:+.0f}°   ENC_V: {enc_v_deg:+.0f}°   "
+            f"ENC_H: {enc_h_deg:+.1f}°   ENC_V: {enc_v_deg:+.1f}°   "
             f"Hz: {hz:.0f}   Latencia: {lat_ms:.0f}ms")

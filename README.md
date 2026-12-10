@@ -144,12 +144,41 @@ en la gráfica dentro del mismo ciclo. ControlLink (`0x02`-`0x04`) permite
 forzar sensores y encoders físicos desde la app para probar la respuesta
 real del hardware sin accionar el arma.
 
-### A.6 ESPNow payload — ESP32-S3 → ESP32-C3
+**Calibración (comandos 0x05–0x0A, mismo bus 0xBB):**
+
+```
+0x05  acción de calibración  → arg = ACT_* (1 START_5 · 2 START_3 · 3 START_CENTER
+                                · 4 CONFIRM · 5 BACK · 6 CANCEL · 7 MONITOR_ON · 8 MONITOR_OFF)
+0x06  modelo                 → arg 0 = LIN · 1 = TAN
+0x07/0x08  CPR horizontal    → byte alto / byte bajo (se aplica con el bajo)
+0x09/0x0A  CPR vertical      → byte alto / byte bajo (se aplica con el bajo)
+```
+
+Frame de estado device → host **0xAC** (22 bytes, CRC-8 poly 0x07), enviado a 10 Hz:
+`">BBBBBBHHhhhhHBB"` = magic, state, step, n, flags, error, cpr_h, cpr_v,
+u_q, w_q, enc_h, enc_v, residual×100, schema, crc8.
+
+El frame de datos **0xAA** (14 bytes) sigue con XOR. Sus bits 5–7 de `flags`
+indican calibración activa, modelo TAN y calibrado. El parser del host despacha
+por magic: 0xAA → 14 B, 0xAC → 22 B.
+
+### A.6 ESPNow payload — ESP32-S3 ↔ ESP32-C3
 
 ```python
-struct.pack(">HHB", balas_max, balas_actuales, flags)  # 5 bytes
+# S3 → C3: munición (5 bytes)
+struct.pack(">HHB", balas_max, balas_actuales, flags)
 #   flags bit0 = recarga efectiva reciente (ventana de 1 s) → spinner
+#         bit1 = calibración activa · bit2 = calibrado · bit3 = modelo TAN
+
+# S3 → C3: estado de calibración 0xCA (15 bytes, CRC-8), ~10 Hz mientras
+#          haya captura, resultado reciente o PROBAR
+
+# C3 → S3: comando táctil 0xCB (4 bytes): [0xCB, cmd, arg, crc8]
+#          cmd/arg igual que la tabla de calibración (0x05 / 0x06)
 ```
+
+Filtro de origen: si `S3_MAC` (C3) o `ESPNOW_PEER_MAC` (S3) no es broadcast,
+cada lado descarta los paquetes de otra MAC. Con broadcast acepta de cualquiera.
 
 ---
 

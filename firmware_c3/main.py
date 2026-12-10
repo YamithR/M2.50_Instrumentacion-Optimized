@@ -1,13 +1,24 @@
-# main.py — ESP32-C3: recibe ESPNow desde el ESP32-S3 → actualiza display.
-# Payload esperado: struct.pack(">HHB", balas_max, balas_actuales, flags)
-#   flags bit0 = recarga efectiva reciente (ventana 1 s) → spinner — 5 bytes
+# main.py — ESP32-C3 (ESP32-2424S012): ESPNow bidireccional con el S3,
+# pantalla GC9A01 y táctil CST816D.
+#
+# RX desde el S3:
+#   · Munición (5 B): struct.pack(">HHB", balas_max, balas_actuales, flags)
+#       flags bit0 = recarga efectiva reciente (1 s) → animación de recarga
+#             bit1 = calibración activa · bit2 = calibrado · bit3 = modelo TAN
+#   · Estado de calibración 0xCA (15 B, CRC-8) → asistente / PROBAR
+# TX hacia el S3:
+#   · Comando táctil 0xCB (4 B, CRC-8): CMD_CAL_ACTION / CMD_CAL_MODEL
 
 import struct
 import time
 import network
 import espnow
 import config
+import calproto
 from display import Display
+from ui import UI
+
+_BCAST = b"\xff\xff\xff\xff\xff\xff"
 
 
 def run():
@@ -23,41 +34,59 @@ def run():
 
     e = espnow.ESPNow()
     e.active(True)
-    print("[c3] ESPNow RX listo. MAC propia:", sta.config("mac").hex())
+    try:
+        e.add_peer(config.S3_MAC)             # TX de comandos (broadcast o MAC)
+    except OSError:
+        pass
+    print("[c3] ESPNow listo. MAC propia:", sta.config("mac").hex())
 
-    cur = config.DEFAULT_MAX
-    mx = config.DEFAULT_MAX
-    reloading = False
+    touch = None
+    try:
+        from cst816 import CST816
+        touch = CST816(config.PIN_TOUCH_SDA, config.PIN_TOUCH_SCL,
+                       rst=config.PIN_TOUCH_RST, addr=config.TOUCH_ADDR,
+                       swap_xy=config.TOUCH_SWAP_XY,
+                       inv_x=config.TOUCH_INV_X, inv_y=config.TOUCH_INV_Y)
+        print("[c3] Táctil CST816:", "OK" if touch.present else "no detectado")
+    except Exception as ex:
+        print("[c3] Táctil no disponible:", ex)
+
+    def send(cmd, arg):
+        try:
+            e.send(config.S3_MAC, calproto.pack_cmd(cmd, arg), False)
+        except Exception:
+            pass
+
+    ui = UI(disp, touch, send)
     last_rx = time.ticks_ms()
-    have_data = False
 
     while True:
-        # Recibir sin bloquear (timeout 0); drenar cola quedándonos con el último
-        pkt = None
+        # Drenar la cola: munición (último) y estados de calibración
+        ammo = None
         while True:
-            host, msg = e.recv(0)
+            try:
+                host, msg = e.recv(0)
+            except Exception:
+                break
             if msg is None:
                 break
-            if len(msg) == 5 and (config.S3_MAC == b"\xff\xff\xff\xff\xff\xff"
-                                  or host == config.S3_MAC):
-                pkt = msg
-        if pkt is not None:
-            new_mx, new_cur, flags = struct.unpack(">HHB", pkt)
-            if have_data and new_cur < cur:
-                disp.fire_animation()          # frame con cambio → animación
-            cur, mx = new_cur, new_mx
-            reloading = bool(flags & 0x01)
+            if config.S3_MAC != _BCAST and host != config.S3_MAC:
+                continue
+            if len(msg) == 5:
+                ammo = msg
+            else:
+                st = calproto.unpack_state(msg)
+                if st is not None:
+                    ui.on_cal(st)
+                    last_rx = time.ticks_ms()
+        if ammo is not None:
+            ui.on_ammo(*struct.unpack(">HHB", ammo))
             last_rx = time.ticks_ms()
-            have_data = True
 
-        link_ok = time.ticks_diff(time.ticks_ms(), last_rx) < config.LINK_TIMEOUT_MS
-
-        if have_data:
-            disp.render(cur, mx, reloading, link_ok)
-        else:
-            disp.splash()
-
-        time.sleep_ms(50)                      # ~20 FPS máx
+        now = time.ticks_ms()
+        ui.set_link(time.ticks_diff(now, last_rx) < config.LINK_TIMEOUT_MS)
+        ui.step(now)
+        time.sleep_ms(config.FRAME_MS)
 
 
 run()

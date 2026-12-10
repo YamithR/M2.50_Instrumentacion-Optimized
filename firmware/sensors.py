@@ -1,7 +1,7 @@
 # sensors.py — S1, S2, S3, ENC_H(A+B), ENC_V(A+B), Electroválvula (sin IMU)
 # Interfaz pública:
-#   init(), read() → dict, reset_encoders(),
-#   valve_pulse(ms), fire_event(), reload_event()
+#   init(), read() → dict, reset_encoders(), get_encoders(),
+#   valve_pulse(ms), fire_event(), reload_event(), set_cal_lock(bool)
 
 import time
 import micropython
@@ -53,6 +53,9 @@ _ovr_enabled = False
 _ovr_s1 = False
 _ovr_s2 = False
 _ovr_s3 = False
+
+# Bloqueo durante la calibración: válvula cerrada y sin contar disparos
+_cal_lock = False
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +129,18 @@ def reload_active():
     return time.ticks_diff(_reload_show_until, time.ticks_ms()) > 0
 
 
+def get_encoders():
+    """Lectura directa (enc_h, enc_v) para procesar comandos de
+    calibración fuera de read()."""
+    return _counters[0], _counters[1]
+
+
+def set_cal_lock(on):
+    """Calibración activa: válvula cerrada, S3 no cuenta balas."""
+    global _cal_lock
+    _cal_lock = bool(on)
+
+
 def inject_encoder(axis, delta):
     """ControlLink (cmd 0xBB 0x03/0x04): suma delta al contador real del
     encoder (0=H, 1=V), igual que si girara físicamente — así el mismo
@@ -167,7 +182,7 @@ def valve_pulse(duration_ms):
     Actúa exactamente como un disparo real: cuenta la bala, dispara el
     evento (LED rojo + clic HID) y bloquea si se agota el cargador."""
     global _pulse_until_ms, _manual_shot
-    if _valve_blocked:
+    if _valve_blocked or _cal_lock:
         return
     _register_shot()
     _manual_shot = True
@@ -208,8 +223,8 @@ def _valve_tick(s1, s3):
             _s1_reloaded_this_hold = True
             _reload_show_until = time.ticks_add(now, RELOAD_SHOW_MS)
 
-    # ── Estado bloqueado: válvula cerrada ─────────────────────────────
-    if _valve_blocked:
+    # ── Calibración o cargador agotado: válvula cerrada ──────────────
+    if _cal_lock or _valve_blocked:
         _valve_pin.value(0)
         _pulse_until_ms = 0
         return False

@@ -3,10 +3,12 @@
 # módulo usb-device-hid instalado (lib/usb/device incluido en este proyecto).
 #
 # Posición ABSOLUTA [0, 32767]:
-#   ENC_H = 0 → X = 16383 (centro horizontal)
-#   ENC_V = 0 → Y = 16383 (centro vertical)
-#   Sobre-giro → satura en 0 o 32767 sin deriva.
-# Flanco ascendente de S3 → clic izquierdo de HID_CLICK_MS ms.
+#   · Con calibración: set_mapper(fn) → fn(enc_h, enc_v) da (x, y)
+#     (cal_ctrl.hid_xy: objetivo durante la captura, modelo calibrado luego).
+#   · Sin calibración (fn retorna None): mapeo fijo legado
+#     ENC = 0 → centro; sobre-giro satura en 0 o 32767.
+# Flanco ascendente de S3 → clic izquierdo de HID_CLICK_MS ms
+# (suprimido durante la calibración para no hacer clic en el escritorio).
 
 import struct
 import config
@@ -50,6 +52,13 @@ _hid_iface    = None
 _prev_s3      = False
 _click_frames = 0
 _CLICK_FRAMES = max(1, round(config.HID_CLICK_MS / config.PERIOD_MS))
+_mapper       = None
+
+
+def set_mapper(fn):
+    """fn(enc_h, enc_v) → (x, y) en [0, 32767] o None (mapeo legado)."""
+    global _mapper
+    _mapper = fn
 
 
 def _map_abs(cnt, cnt_min, cnt_max):
@@ -120,12 +129,15 @@ def init():
         return False
 
 
-def update(enc_h, enc_v, s3, extra_click=False):
+def update(enc_h, enc_v, s3, extra_click=False, suppress_click=False):
     """Envía reporte HID absoluto. Llamar a 50 Hz desde el loop principal.
-    extra_click: fuerza un clic aunque S3 no tenga flanco (pulso manual)."""
+    extra_click: fuerza un clic aunque S3 no tenga flanco (pulso manual).
+    suppress_click: sin clics (calibración activa)."""
     global _prev_s3, _click_frames
 
-    if (s3 and not _prev_s3) or extra_click:
+    if suppress_click:
+        _click_frames = 0
+    elif (s3 and not _prev_s3) or extra_click:
         _click_frames = _CLICK_FRAMES
     _prev_s3 = s3
 
@@ -136,10 +148,19 @@ def update(enc_h, enc_v, s3, extra_click=False):
     if _hid_iface is None:
         return
 
-    x = _map_abs(enc_h, config.HID_ENC_H_MIN, config.HID_ENC_H_MAX)
-    y = _map_abs(enc_v, config.HID_ENC_V_MIN, config.HID_ENC_V_MAX)
-    if config.HID_INVERT_Y:
-        y = _ABS_MAX - y
+    xy = None
+    if _mapper is not None:
+        try:
+            xy = _mapper(enc_h, enc_v)
+        except Exception:
+            xy = None
+    if xy is not None:
+        x, y = xy
+    else:
+        x = _map_abs(enc_h, config.HID_ENC_H_MIN, config.HID_ENC_H_MAX)
+        y = _map_abs(enc_v, config.HID_ENC_V_MIN, config.HID_ENC_V_MAX)
+        if config.HID_INVERT_Y:
+            y = _ABS_MAX - y
 
     try:
         _hid_iface.send_abs(buttons, x, y)

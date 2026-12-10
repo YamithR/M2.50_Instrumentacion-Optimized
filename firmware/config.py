@@ -22,12 +22,29 @@ PIN_VALVE_OUT   = 12   # Salida digital: electroválvula
 PIN_LED_RGB     = 48   # WS2812 Neopixel — indicador de estado de fases
 
 # ---------------------------------------------------------------------------
-# Encoders — rangos de cuentas
+# Encoders — rangos de cuentas del mapeo HID SIN calibrar (legado).
+# El frame USB ya no recorta a estos rangos: usa todo el int16.
 # ---------------------------------------------------------------------------
 ENC_H_CNT_MIN   = -1000
 ENC_H_CNT_MAX   =  1000
 ENC_V_CNT_MIN   =  -500
 ENC_V_CNT_MAX   =   500
+
+# Resolución efectiva (cuentas por vuelta). CPR = 2 × PPR porque sensors.py
+# dispara la IRQ en RISING | FALLING de la fase A. Ajustable desde daq_app.
+ENC_H_CPR       = 2400
+ENC_V_CPR       = 2400
+
+# ---------------------------------------------------------------------------
+# Calibración manual sin finales de carrera (ver calibration.py)
+# ---------------------------------------------------------------------------
+CAL_FILE              = "calibration.json"
+CAL_DEFAULT_MODEL     = 1        # 0 = LIN · 1 = TAN (proyección angular)
+CAL_EDGE_FRAC         = 0.96     # objetivos a ±96 % → cursor visible
+CAL_RESULT_HOLD_MS    = 3000     # tras OK/ERR vuelve a IDLE
+CAL_MONITOR_MS        = 5000     # PROBAR en el C3: stream si se refresca
+CAL_STATE_PERIOD_MS   = 100      # 0xAC / 0xCA a 10 Hz
+CAL_ALLOW_S3_CONFIRM  = False    # True: el gatillo S3 también confirma paso
 
 # ---------------------------------------------------------------------------
 # USB HID Mouse absoluto (encoder → puntero de pantalla)
@@ -54,6 +71,13 @@ CMD_VALVE_PULSE = 0x01    # cmd: pulso válvula manual
 CMD_SET_SENSORS = 0x02    # cmd: ControlLink — forzar sensores (bit3=on, bits0-2=S1/S2/S3)
 CMD_ENC_H       = 0x03    # cmd: ControlLink — delta encoder horizontal (int8 con signo)
 CMD_ENC_V       = 0x04    # cmd: ControlLink — delta encoder vertical (int8 con signo)
+CMD_CAL_ACTION  = 0x05    # cmd: calibración — arg = ACT_* (calibration.py)
+CMD_CAL_MODEL   = 0x06    # cmd: calibración — arg 0 LIN · 1 TAN
+CMD_CAL_CPR_H_HI = 0x07   # cmd: CPR H byte alto (se aplica con el LO)
+CMD_CAL_CPR_H_LO = 0x08
+CMD_CAL_CPR_V_HI = 0x09
+CMD_CAL_CPR_V_LO = 0x0A
+FRAME_CAL_MAGIC = 0xAC    # frame de estado de calibración device → host (22 B)
 HANDSHAKE       = b"\xAA\x55"   # handshake que envía el script por USB
 HANDSHAKE_ACK   = b"\x55\xAA"   # respuesta del ESP32-S3
 
@@ -67,6 +91,8 @@ PHASE1_USB_S    = 10      # 0–10 s escucha USB UART; luego autónomo
 # ---------------------------------------------------------------------------
 ESPNOW_PEER_MAC = b"\xff\xff\xff\xff\xff\xff"   # broadcast; fijar MAC del C3 si se conoce
 ESPNOW_HZ       = 10      # frecuencia máxima de envío al C3
+ESPNOW_CAL_MAGIC    = 0xCA   # S3 → C3: estado de calibración (15 B)
+ESPNOW_C3_CMD_MAGIC = 0xCB   # C3 → S3: comando táctil (4 B)
 
 # ---------------------------------------------------------------------------
 # LED RGB — colores (R, G, B) con brillo moderado
@@ -77,6 +103,7 @@ LED_BLUE        = (0, 0, 80)      # USB (Fase 1)
 LED_GREEN       = (0, 70, 0)      # autónomo (Fase 2)
 LED_RED         = (90, 0, 0)      # flash disparo (S3)
 LED_ORANGE      = (80, 25, 0)     # flash recarga (S1)
+LED_CYAN        = (0, 60, 60)     # calibración activa
 FLASH_FIRE_MS   = 100
 FLASH_RELOAD_MS = 300
 BLINK_MS        = 500             # semiperiodo de parpadeo 1 Hz

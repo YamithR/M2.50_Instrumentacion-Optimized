@@ -1,27 +1,37 @@
-# protocol.py — Parser de frames binarios de 14 bytes (ESP32-S3 → host)
-# y constructor de comandos de control (host → ESP32-S3).
+# protocol.py — Parser de frames binarios (ESP32-S3 → host) y constructores
+# de comandos de control (host → ESP32-S3).
 #
-# Frame (14 bytes, big-endian):
+# Frame de datos 0xAA (14 bytes, big-endian, checksum XOR):
 #   Byte  0     : 0xAA  magic
 #   Bytes 1–4   : uint32 timestamp_ms
-#   Byte  5     : uint8  flags (bit0=S1, bit1=S2, bit2=S3,
-#                                bit3=valve_blocked, bit4=valve activa)
-#   Bytes 6–7   : int16  enc_h
+#   Byte  5     : uint8  flags (bit0=S1, bit1=S2, bit2=S3, bit3=valve_blocked,
+#                               bit4=valve activa, bit5=cal_active,
+#                               bit6=modelo TAN, bit7=calibrado)
+#   Bytes 6–7   : int16  enc_h (rango int16 completo, recortado)
 #   Bytes 8–9   : int16  enc_v
 #   Bytes 10–11 : uint16 rounds_fired
 #   Byte  12    : uint8  magazine_max
 #   Byte  13    : uint8  checksum (XOR bytes 0–12)
+#
+# Frame de calibración 0xAC (22 bytes, CRC-8): ver calibration.pack_host_state.
+# El parser despacha por magic y valida checksum/CRC antes de aceptar.
 
 import struct
 from dataclasses import dataclass
 
+from .. import calibration as cal
+
 FRAME_MAGIC = 0xAA
 FRAME_SIZE = 14
+FRAME_CAL_MAGIC = cal.HOST_CAL_MAGIC
+FRAME_CAL_SIZE = cal.HOST_CAL_SIZE
 CMD_MAGIC = 0xBB
 CMD_VALVE_PULSE = 0x01
 CMD_SET_SENSORS = 0x02
 CMD_ENC_H = 0x03
 CMD_ENC_V = 0x04
+CMD_CAL_ACTION = cal.CMD_CAL_ACTION
+CMD_CAL_MODEL = cal.CMD_CAL_MODEL
 HANDSHAKE = b"\xAA\x55"
 HANDSHAKE_ACK = b"\x55\xAA"
 
@@ -40,10 +50,58 @@ class Frame:
     enc_v: int
     rounds_fired: int
     magazine_max: int
+    cal_active: bool = False
+    cal_model_tan: bool = True
+    calibrated: bool = False
 
     @property
     def rounds_left(self) -> int:
         return max(0, self.magazine_max - self.rounds_fired)
+
+
+@dataclass
+class CalState:
+    """Estado del asistente de calibración (frame 0xAC)."""
+    state: int = cal.ST_IDLE
+    step: int = 0
+    n: int = 0
+    stable: bool = False
+    model_tan: bool = True
+    calibrated: bool = False
+    active: bool = False
+    error: int = cal.ERR_NONE
+    cpr_h: int = 2400
+    cpr_v: int = 2400
+    u: float = 0.0
+    w: float = 0.0
+    enc_h: int = 0
+    enc_v: int = 0
+    residual: float = 0.0
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "CalState":
+        fl = d["flags"]
+        return cls(state=d["state"], step=d["step"], n=d["n"],
+                   stable=bool(fl & cal.F_STABLE),
+                   model_tan=bool(fl & cal.F_TAN),
+                   calibrated=bool(fl & cal.F_CALIBRATED),
+                   active=bool(fl & cal.F_ACTIVE),
+                   error=d["error"], cpr_h=d["cpr_h"], cpr_v=d["cpr_v"],
+                   u=d["u"], w=d["w"], enc_h=d["enc_h"], enc_v=d["enc_v"],
+                   residual=d["residual"])
+
+    @classmethod
+    def from_session(cls, sess: cal.CalSession, h: int, v: int,
+                     stable: bool = False) -> "CalState":
+        """Construye el estado empaquetando/desempaquetando igual que el
+        firmware (lo usa el simulador para ser 1:1 con el hardware)."""
+        return cls.from_dict(cal.unpack_host_state(
+            cal.pack_host_state(sess, h, v, stable)))
+
+    @property
+    def target_name(self) -> str:
+        names = cal.TARGET_NAMES.get(self.n, ())
+        return names[self.step] if self.step < len(names) else ""
 
 
 def checksum(data: bytes) -> int:
@@ -71,34 +129,55 @@ def parse_frame(raw: bytes) -> Frame | None:
         enc_v=enc_v,
         rounds_fired=rounds,
         magazine_max=mag,
+        cal_active=bool(flags & 0x20),
+        cal_model_tan=bool(flags & 0x40),
+        calibrated=bool(flags & 0x80),
     )
 
 
+def parse_cal_frame(raw: bytes) -> CalState | None:
+    d = cal.unpack_host_state(raw)
+    return CalState.from_dict(d) if d else None
+
+
+_PARSERS = {
+    FRAME_MAGIC: (FRAME_SIZE, parse_frame),
+    FRAME_CAL_MAGIC: (FRAME_CAL_SIZE, parse_cal_frame),
+}
+
+
 class FrameParser:
-    """Acumula bytes de un stream y extrae frames válidos de 14 bytes."""
+    """Acumula bytes de un stream y extrae frames válidos (0xAA y 0xAC).
+    feed() retorna una lista mezclada de Frame y CalState."""
 
     def __init__(self):
         self._buf = bytearray()
 
-    def feed(self, data: bytes) -> list[Frame]:
+    def feed(self, data: bytes) -> list:
         self._buf.extend(data)
-        frames = []
-        while True:
-            idx = self._buf.find(bytes([FRAME_MAGIC]))
-            if idx < 0:
-                self._buf.clear()
-                break
-            if idx > 0:
-                del self._buf[:idx]
-            if len(self._buf) < FRAME_SIZE:
-                break
-            frame = parse_frame(bytes(self._buf[:FRAME_SIZE]))
-            if frame is None:
-                del self._buf[0]        # magic falso → re-sincronizar
+        out = []
+        buf = self._buf
+        while buf:
+            entry = _PARSERS.get(buf[0])
+            if entry is None:
+                # Saltar hasta el siguiente magic conocido
+                nxt = [i for i in (buf.find(FRAME_MAGIC), buf.find(FRAME_CAL_MAGIC))
+                       if i > 0]
+                if not nxt:
+                    buf.clear()
+                    break
+                del buf[:min(nxt)]
                 continue
-            del self._buf[:FRAME_SIZE]
-            frames.append(frame)
-        return frames
+            size, parse = entry
+            if len(buf) < size:
+                break
+            item = parse(bytes(buf[:size]))
+            if item is None:
+                del buf[0]              # magic falso → re-sincronizar
+                continue
+            del buf[:size]
+            out.append(item)
+        return out
 
 
 def build_valve_pulse(duration_ms: int) -> bytes:
@@ -121,3 +200,22 @@ def build_encoder_delta(axis: str, delta: int) -> bytes:
     cmd = CMD_ENC_H if axis == "h" else CMD_ENC_V
     delta = max(-128, min(127, delta))
     return bytes([CMD_MAGIC, cmd, delta + 128])
+
+
+def build_cal_action(act: int) -> bytes:
+    """Comando 0xBB 0x05 <ACT_*> — asistente de calibración."""
+    return bytes([CMD_MAGIC, CMD_CAL_ACTION, act & 0xFF])
+
+
+def build_cal_model(tangential: bool) -> bytes:
+    """Comando 0xBB 0x06 <0|1> — modelo LIN / TAN."""
+    return bytes([CMD_MAGIC, CMD_CAL_MODEL, 1 if tangential else 0])
+
+
+def build_cal_cpr(axis: str, cpr: int) -> bytes:
+    """Dos comandos (HI y LO): el CPR no cabe en el arg de 1 byte.
+    El firmware aplica el valor al recibir el byte LO."""
+    cpr = max(1, min(65535, int(cpr)))
+    hi, lo = ((cal.CMD_CAL_CPR_H_HI, cal.CMD_CAL_CPR_H_LO) if axis == "h"
+              else (cal.CMD_CAL_CPR_V_HI, cal.CMD_CAL_CPR_V_LO))
+    return bytes([CMD_MAGIC, hi, cpr >> 8, CMD_MAGIC, lo, cpr & 0xFF])

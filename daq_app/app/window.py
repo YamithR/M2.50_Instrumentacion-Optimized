@@ -8,8 +8,10 @@ from PySide6.QtWidgets import (
 )
 
 from .connection.protocol import (
-    Frame, build_encoder_delta, build_sensor_override, build_valve_pulse,
+    CalState, Frame, build_cal_action, build_cal_cpr, build_cal_model,
+    build_encoder_delta, build_sensor_override, build_valve_pulse,
 )
+from . import calibration as cal
 from .connection.usb_handler import UsbHandler, scan_ports
 from .simulator.sim_engine import SimEngine
 from .views.c3_display import C3DisplayWindow
@@ -30,6 +32,7 @@ class MainWindow(QMainWindow):
 
         self._sim_engine = SimEngine(self)
         self._sim_engine.frame_ready.connect(self._on_sim_frame)
+        self._sim_engine.cal_state.connect(self._on_sim_cal)
         self._sim_window: SimWindow | None = None
         self._c3_window: C3DisplayWindow | None = None
 
@@ -58,6 +61,8 @@ class MainWindow(QMainWindow):
         # ── Dashboard ───────────────────────────────────────────────────
         self.dashboard = Dashboard()
         self.dashboard.pulse_requested.connect(self._send_command)
+        self.dashboard.cal_command.connect(self._send_cal_command)
+        self.dashboard.cpr_requested.connect(self._send_cpr)
 
         central = QWidget()
         lay = QVBoxLayout(central)
@@ -81,6 +86,7 @@ class MainWindow(QMainWindow):
         port = None if self._ports.currentText() == "Auto" else self._ports.currentText()
         self._usb = UsbHandler(port)
         self._usb.frame_received.connect(self._on_real_frame)
+        self._usb.cal_received.connect(self._on_real_cal)
         self._usb.connected.connect(self._on_usb_connected)
         self._usb.disconnected.connect(self._on_usb_failed)
         self._usb.start()
@@ -130,6 +136,39 @@ class MainWindow(QMainWindow):
     def _on_sim_frame(self, f: Frame):
         if self._use_sim:
             self._dispatch(f)
+
+    def _on_real_cal(self, st: CalState):
+        if not self._use_sim:
+            self._dispatch_cal(st)
+
+    def _on_sim_cal(self, st: CalState):
+        if self._use_sim:
+            self._dispatch_cal(st)
+
+    def _dispatch_cal(self, st: CalState):
+        self.dashboard.update_cal(st)
+        if self._c3_window is not None:
+            self._c3_window.update_cal(st)
+
+    def _send_cal_command(self, cmd: int, arg: int):
+        """Calibración: simulador → motor local; USB → trama 0xBB real.
+        Los comandos llegan a la misma máquina de estados del S3."""
+        if self._use_sim:
+            self._sim_engine.handle_cal(cmd, arg)
+        elif self._connected and self._usb is not None:
+            if cmd == cal.CMD_CAL_ACTION:
+                self._usb.send_command(build_cal_action(arg))
+            elif cmd == cal.CMD_CAL_MODEL:
+                self._usb.send_command(build_cal_model(bool(arg)))
+
+    def _send_cpr(self, axis: str, cpr: int):
+        if self._use_sim:
+            hi, lo = ((cal.CMD_CAL_CPR_H_HI, cal.CMD_CAL_CPR_H_LO) if axis == "h"
+                      else (cal.CMD_CAL_CPR_V_HI, cal.CMD_CAL_CPR_V_LO))
+            self._sim_engine.handle_cal(hi, cpr >> 8)
+            self._sim_engine.handle_cal(lo, cpr & 0xFF)
+        elif self._connected and self._usb is not None:
+            self._usb.send_command(build_cal_cpr(axis, cpr))
 
     def _send_command(self, duration_ms: int):
         """Pulso manual: en simulador dispara el mismo flujo que un disparo
@@ -185,6 +224,7 @@ class MainWindow(QMainWindow):
         if self._c3_window is None:
             self._c3_window = C3DisplayWindow()
             self._c3_window.closed.connect(self._on_c3_closed)
+            self._c3_window.cal_command.connect(self._send_cal_command)
         self._c3_window.show()
         self._c3_window.raise_()
 

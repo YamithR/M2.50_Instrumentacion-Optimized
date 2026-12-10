@@ -3,6 +3,7 @@
 # FASE 1 [0–10 s]  : AZUL parpadeo — escucha handshake USB (0xAA 0x55)
 # FASE 2 [>10 s]   : VERDE fijo — autónomo (HID + ESPNow, sin host externo)
 # Eventos: ROJO flash 100 ms (disparo S3) · NARANJA flash 300 ms (recarga S1)
+# CIAN fijo: calibración activa (válvula y clic HID bloqueados).
 # HID y ESPNow SIEMPRE activos, independientes del transporte.
 
 import struct
@@ -13,6 +14,8 @@ import transport
 import espnow_tx
 import hid_mouse
 import hid_kbd
+import cal_ctrl
+from calibration import clamp16
 
 # ───────────────────────────── LED RGB (WS2812) ────────────────────────────
 _np = None
@@ -43,9 +46,12 @@ def _pack_frame(d):
              | (2 if d["s2"] else 0)
              | (4 if d["s3"] else 0)
              | (8 if d["valve_blocked"] else 0)
-             | (16 if d["valve"] else 0))
-    eh = max(config.ENC_H_CNT_MIN, min(config.ENC_H_CNT_MAX, d["enc_h"]))
-    ev = max(config.ENC_V_CNT_MIN, min(config.ENC_V_CNT_MAX, d["enc_v"]))
+             | (16 if d["valve"] else 0)
+             | cal_ctrl.frame_flags())             # bits 5–7: calibración
+    # Rango int16 completo (sin finales de carrera el arma puede arrancar
+    # desplazada); el recorte evita OverflowError en struct.pack.
+    eh = clamp16(d["enc_h"])
+    ev = clamp16(d["enc_v"])
     struct.pack_into(">BIBhhHB", _frame, 0,
                      config.FRAME_MAGIC,
                      d["ts_ms"] & 0xFFFFFFFF,
@@ -65,7 +71,9 @@ def run():
     _led(config.LED_VIOLET)                 # 🟣 inicializando
 
     sensors.init()
+    cal_ctrl.init()                         # calibration.json → modelo HID
     hid_mouse.init()                        # HID mouse + teclado (compuesto)
+    hid_mouse.set_mapper(cal_ctrl.hid_xy)
     espnow_tx.init()                        # ESPNow: siempre activo
     transport.init_usb()
 
@@ -82,8 +90,11 @@ def run():
         # ── Comandos del host — ANTES de leer sensores para que un pulso
         # manual se contabilice, actúe y aparezca en el frame de este mismo
         # ciclo (mismo efecto que un disparo real) ──────────────────────
+        enc_h, enc_v = sensors.get_encoders()
         for cmd, arg in transport.poll_commands():
-            if cmd == config.CMD_VALVE_PULSE:
+            if cal_ctrl.handle(cmd, arg, enc_h, enc_v):
+                pass                                    # 0x05–0x0A
+            elif cmd == config.CMD_VALVE_PULSE:
                 sensors.valve_pulse(arg * 10)           # decenas de ms
             elif cmd == config.CMD_SET_SENSORS:
                 sensors.set_override(arg)               # ControlLink
@@ -91,6 +102,11 @@ def run():
                 sensors.inject_encoder(0, arg - 128)     # ControlLink (int8)
             elif cmd == config.CMD_ENC_V:
                 sensors.inject_encoder(1, arg - 128)     # ControlLink (int8)
+        # Comandos táctiles del C3 (ESPNow 0xCB)
+        for cmd, arg in espnow_tx.poll_commands():
+            cal_ctrl.handle(cmd, arg, enc_h, enc_v)
+        cal_on = cal_ctrl.active()
+        sensors.set_cal_lock(cal_on)
 
         # ── Gestión de fases / transporte ──────────────────────────────
         mode = transport.mode()
@@ -107,11 +123,14 @@ def run():
 
         # ── Sensores + HID (siempre activos) ───────────────────────────
         d = sensors.read()
+        cal_ctrl.tick(d["enc_h"], d["enc_v"], d["s3"], loop_start)
+        cal_on = cal_ctrl.active()
         manual_shot = sensors.consume_manual_shot()
         # Con el cargador agotado no debe generarse clic HID por S3 (la
         # válvula ya está bloqueada); solo se libera al recargar.
         s3_gated = d["s3"] and not d["valve_blocked"]
-        hid_mouse.update(d["enc_h"], d["enc_v"], s3_gated, extra_click=manual_shot)
+        hid_mouse.update(d["enc_h"], d["enc_v"], s3_gated,
+                         extra_click=manual_shot, suppress_click=cal_on)
 
         # ── Eventos → flashes LED + tecla r ────────────────────────────
         if sensors.fire_event():
@@ -123,13 +142,22 @@ def run():
             hid_kbd.send_reload()
 
         # ── ESPNow → ESP32-C3 (siempre activo) ─────────────────────────
-        espnow_tx.update(d["magazine"], d["rounds_fired"], sensors.reload_active())
+        espnow_tx.update(d["magazine"], d["rounds_fired"], sensors.reload_active(),
+                         cal_ctrl.espnow_flags())
+        pkt = cal_ctrl.c3_packet(d["enc_h"], d["enc_v"], loop_start)
+        if pkt is not None:
+            espnow_tx.send_raw(pkt)
 
         # ── Transmisión binaria hacia el host ───────────────────────────
         if transport.mode() != transport.MODE_NONE:
             transport.send(_pack_frame(d))
+            pkt = cal_ctrl.host_packet(d["enc_h"], d["enc_v"], loop_start)
+            if pkt is not None:
+                transport.send(pkt)                     # 0xAC (22 B)
 
         # ── LED: flash prioritario sobre color base ────────────────────
+        if cal_on:
+            base_color = config.LED_CYAN                    # 🩵 calibrando
         if flash_color and time.ticks_diff(flash_until, loop_start) > 0:
             _led(flash_color)
         else:
