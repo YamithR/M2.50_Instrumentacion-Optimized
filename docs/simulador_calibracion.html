@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Simulador de calibración — CPR, geometría y modelos</title>
+<style>
+  body{font-family:system-ui,"Segoe UI",Arial,sans-serif;margin:0;background:#f4f5f7;color:#1d2330;line-height:1.45}
+  header{background:#1d2330;color:#fff;padding:18px 24px}
+  header h1{margin:0;font-size:20px}
+  header p{margin:4px 0 0;opacity:.8;font-size:14px}
+  main{max-width:1000px;margin:0 auto;padding:12px}
+  section{background:#fff;border-radius:10px;padding:18px 20px;margin:14px 0;box-shadow:0 1px 3px #0001}
+  h2{margin:0 0 6px;font-size:18px}
+  h3{margin:16px 0 6px;font-size:15px}
+  p{margin:6px 0}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:760px){.grid{grid-template-columns:1fr}}
+  label{display:block;font-size:13px;margin:8px 0 2px;color:#444}
+  input[type=number]{width:110px;padding:5px;font-size:14px}
+  input[type=range]{width:100%}
+  .out{font-family:Consolas,monospace;background:#f0f2f5;padding:9px 11px;border-radius:6px;font-size:13.5px;margin-top:8px;white-space:pre-line}
+  .note{font-size:13px;color:#4a4a4a;background:#fff8e1;border-left:4px solid #f0b400;padding:8px 11px;border-radius:4px;margin:10px 0}
+  .tip{font-size:13px;color:#2a4d7a;background:#eef4fb;border-left:4px solid #3b6fb6;padding:8px 11px;border-radius:4px;margin:10px 0}
+  .ok{color:#1b7f3b;font-weight:600}.bad{color:#b3261e;font-weight:600}.mid{color:#9a6700;font-weight:600}
+  button{padding:6px 10px;margin:3px 3px 3px 0;border:1px solid #b8bec8;background:#fff;border-radius:6px;cursor:pointer;font-size:13px}
+  button:hover{background:#f0f3f7}
+  button.on{background:#1d2330;color:#fff;border-color:#1d2330}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+  th,td{border-bottom:1px solid #e5e7eb;padding:6px 8px;text-align:left}
+  tr.sel td{background:#eef6ff}
+  svg{width:100%;max-width:440px;height:auto;background:#fafbfc;border:1px solid #e5e7eb;border-radius:8px;display:block}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .small{font-size:12.5px;color:#666}
+  ol li, ul li{margin:4px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Simulador de calibración: CPR, geometría de la pantalla y modelos</h1>
+  <p>Mueve los controles y mira cómo cambia el resultado. Las medidas por defecto son lecturas aproximadas de los planos: sustitúyelas por las reales.</p>
+</header>
+<main>
+
+<!-- ═════════════ 1. IDEA ═════════════ -->
+<section>
+  <h2>1 · La idea en tres pasos</h2>
+  <p>El encoder solo cuenta <b>cuánto giró</b>. La calibración traduce esas cuentas a <b>dónde cae el impacto</b> en la pantalla.</p>
+  <div class="grid">
+    <div>
+      <label>Giro horizontal del arma (θH): <span id="s1hv">0</span>°</label>
+      <input type="range" id="s1h" min="-60" max="60" step="0.5" value="20">
+      <label>Elevación del arma (θV): <span id="s1vv">0</span>°</label>
+      <input type="range" id="s1v" min="-30" max="30" step="0.5" value="5">
+      <div class="out" id="out1"></div>
+    </div>
+    <div>
+      <svg id="svgScreen" viewBox="0 0 300 200">
+        <rect x="10" y="10" width="280" height="158" fill="#fff" stroke="#999"/>
+        <line x1="150" y1="10" x2="150" y2="168" stroke="#ddd" stroke-dasharray="3 3"/>
+        <line x1="10" y1="89" x2="290" y2="89" stroke="#ddd" stroke-dasharray="3 3"/>
+        <circle id="dot" cx="150" cy="89" r="6" fill="#d33"/>
+        <text x="150" y="190" text-anchor="middle" font-size="12" fill="#555">Pantalla normalizada (u, w)</text>
+      </svg>
+    </div>
+  </div>
+  <div class="tip"><b>Pasos:</b> ángulo → cuentas (con el CPR) → punto en la pantalla (con la geometría y el modelo). Los controles de abajo cambian cada paso.</div>
+</section>
+
+<!-- ═════════════ 2. CPR ═════════════ -->
+<section>
+  <h2>2 · CPR: cuentas que da una vuelta completa del arma</h2>
+  <p>El CPR (<i>cuentas por revolución</i>) es el número de cuentas que el firmware recibe cuando el arma da <b>una vuelta completa</b>. Se calcula así:</p>
+  <div class="out">CPR = 2 × PPR × reducción
+
+PPR       = pulsos del canal A del encoder en una vuelta de SU eje
+2         = el firmware cuenta ambos flancos del canal A (RISING | FALLING)
+reducción = vueltas del encoder por UNA vuelta del eje del arma
+            (1 si el encoder va directo al eje; p. ej. 1:5 → 5)</div>
+  <div class="grid">
+    <div>
+      <h3>Horizontal (θH)</h3>
+      <label>PPR del encoder H</label><input type="number" id="pprH" value="1200" min="1">
+      <label>Reducción H (encoder vueltas / vuelta del arma)</label><input type="number" id="redH" value="1" step="0.1" min="0.01">
+      <div class="out" id="cprHout"></div>
+    </div>
+    <div>
+      <h3>Vertical (θV)</h3>
+      <label>PPR del encoder V</label><input type="number" id="pprV" value="1200" min="1">
+      <label>Reducción V</label><input type="number" id="redV" value="1" step="0.1" min="0.01">
+      <div class="out" id="cprVout"></div>
+    </div>
+  </div>
+  <h3>Verificación práctica (la forma más fiable)</h3>
+  <p>No confíes solo en la fórmula: gira el arma exactamente una vuelta (360°) con una marca de referencia, anota las cuentas que aparecen y compáralas.</p>
+  <div class="row">
+    <label style="margin:0">Cuentas medidas en 360° (H):</label>
+    <input type="number" id="meas360H" value="2400" min="1">
+  </div>
+  <div class="out" id="chkOut"></div>
+  <div class="note"><b>Cuidado:</b> si hay una reducción entre el encoder y el eje del arma, el CPR debe ser de <b>la vuelta del arma</b>, no la del encoder. Es el error más común. Si algo falla, prueba primero con 360° medidos.</div>
+</section>
+
+<!-- ═════════════ 3. GEOMETRÍA ═════════════ -->
+<section>
+  <h2>3 · Geometría de la pantalla</h2>
+  <p>La pantalla puede ser <b>plana</b> o <b>cilíndrica</b> (una pared curva alrededor del arma). Esa forma decide qué modelo matemático encaja.</p>
+  <div class="row">
+    <label style="margin:0"><input type="radio" name="gtype" value="flat"> Plana (a distancia D)</label>
+    <label style="margin:0"><input type="radio" name="gtype" value="cyl" checked> Cilíndrica (radio R, centrada en el arma)</label>
+  </div>
+  <div class="grid">
+    <div>
+      <label id="lblDist">Radio R de la pared (m)</label>
+      <input type="number" id="dist" value="2.57" step="0.01" min="0.2">
+      <label>Semiángulo de pantalla Θ (°)</label>
+      <input type="number" id="ang" value="60" step="1" min="5" max="85">
+      <label>Semialto de la pantalla (m)</label>
+      <input type="number" id="hh" value="1.44" step="0.01" min="0.1">
+      <div class="out" id="geoOut"></div>
+    </div>
+    <div>
+      <svg id="svgTop" viewBox="0 0 420 260">
+        <circle cx="210" cy="240" r="5" fill="#1d2330"/>
+        <text x="222" y="252" font-size="12" fill="#555">arma</text>
+        <path id="screenPath" fill="none" stroke="#3b6fb6" stroke-width="4"/>
+        <line id="ray" x1="210" y1="240" x2="210" y2="100" stroke="#d33" stroke-width="2"/>
+        <text x="10" y="18" font-size="12" fill="#555">vista desde arriba (arriba = frente)</text>
+      </svg>
+    </div>
+  </div>
+  <div class="tip">Con el control <b>Giro horizontal θH</b> de la sección 1 ves el rayo rojo en esta vista.</div>
+  <div class="note"><b>Lectura de los planos que compartiste:</b> la vista superior muestra un círculo de unos 2,5 m alrededor del arma y la vista lateral marca una altura de pantalla de unos 2,88 m (≈ ±1,44 m desde el centro). La imagen 3D muestra una pared curva. <b>Eso sugiere una pantalla cilíndrica</b>, pero es una hipótesis: confírmala midiendo el radio y el ángulo reales.</div>
+</section>
+
+<!-- ═════════════ 4. SIMULADOR ═════════════ -->
+<section>
+  <h2>4 · Simulador de calibración</h2>
+  <p>Se simula la calibración con 5 puntos (centro y 4 esquinas al 96 %), con el <b>CPR real</b> de la sección 2 y el <b>CPR que usa el software</b>. Después se mide el error sobre una malla de puntos de la pantalla.</p>
+  <div class="grid">
+    <div>
+      <div class="row"><b>CPR real (sección 2):</b> <span id="realH"></span> / <span id="realV"></span></div>
+      <h3>CPR usado en la calibración</h3>
+      <label>H</label><input type="number" id="useH" value="2400">
+      <label>V</label><input type="number" id="useV" value="2400">
+      <div class="small">Error de CPR a propósito:</div>
+      <div id="presets"></div>
+    </div>
+    <div>
+      <h3>Modelo</h3>
+      <div class="row" id="modelRow">
+        <button data-m="LIN">LIN</button>
+        <button data-m="TAN" class="on">TAN</button>
+        <button data-m="CIL">CIL</button>
+      </div>
+      <ul class="small">
+        <li><b>LIN</b>: lineal en cuentas. No usa CPR.</li>
+        <li><b>TAN</b>: pantalla plana. Usa tan(θH) y tan(θV)/cos(θH).</li>
+        <li><b>CIL</b>: pantalla cilíndrica centrada en el arma. Usa θH (lineal) y tan(θV). <i>Aún no existe en el firmware; aquí se simula.</i></li>
+      </ul>
+    </div>
+  </div>
+  <h3>Resultado con la geometría de la sección 3</h3>
+  <table>
+    <thead><tr><th>Modelo</th><th>Error medio (RMS)</th><th>Error máximo</th><th>Veredicto</th></tr></thead>
+    <tbody id="resTable"></tbody>
+  </table>
+  <h3>Sensibilidad al CPR (modelo seleccionado)</h3>
+  <table>
+    <thead><tr><th>CPR usado vs real</th><th>Error medio (RMS)</th><th>Error máximo</th></tr></thead>
+    <tbody id="sensTable"></tbody>
+  </table>
+  <div class="note">
+    <b>Cómo leerlo:</b> el error se mide en <i>% del ancho de pantalla</i>. Menos de 0,5 % = bien. Entre 0,5 % y 2 % = aceptable. Más de 2 % = revisar CPR, modelo o geometría.
+  </div>
+</section>
+
+<!-- ═════════════ 5. PROCEDIMIENTO ═════════════ -->
+<section>
+  <h2>5 · Procedimiento práctico</h2>
+  <ol>
+    <li><b>Mide el CPR</b> girando el arma 360° con marca de referencia (sección 2). Introduce ese número como CPR de H y de V.</li>
+    <li><b>Confirma la geometría:</b> radio o distancia real, semiángulo de la pantalla y semialto (sección 3).</li>
+    <li><b>Elige el modelo</b> que encaje con la forma de la pantalla: plana → TAN; cilíndrica centrada en el arma → CIL (o LIN como aproximación).</li>
+    <li><b>Compara los modelos</b> en la sección 4 con tu geometría real. El que tenga menor error medio es el candidato.</li>
+    <li><b>Calibra y valida en PROBAR:</b> el cursor debe seguir la mira en el centro y en las esquinas. El residuo que muestra la app debe estar por debajo de 0,5 %.</li>
+  </ol>
+  <div class="note">Si no coinciden la pantalla real y el modelo elegido, el error no desaparece calibrando más veces: hay que cambiar el modelo o la forma de la pantalla que se supone.</div>
+</section>
+
+</main>
+
+<!-- ═════════════ NÚCLEO MATEMÁTICO (idéntico al de las pruebas) ═════════════ -->
+<script id="core">
+const E = 0.96;
+const TGT = [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]];
+
+function solve(M, y) {
+  const n = y.length;
+  const A = M.map((r, i) => [...r, y[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-12) return null;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = A[r][c] / A[c][c];
+      if (!f) continue;
+      for (let k = c; k <= n; k++) A[r][k] -= f * A[c][k];
+    }
+  }
+  return A.map((r, i) => r[n] / r[i]);
+}
+function feat(dh, dv, model, cH, cV) {
+  if (model === 'LIN') return [dh, dv];
+  const th = dh * 2 * Math.PI / cH;
+  const tv = dv * 2 * Math.PI / cV;
+  if (model === 'TAN') return [Math.tan(th), Math.tan(tv) / Math.cos(th)];
+  return [th, Math.tan(tv)];
+}
+function fit(F, T) {
+  const sa = Math.max(...F.map(f => Math.abs(f[0])));
+  const sb = Math.max(...F.map(f => Math.abs(f[1])));
+  if (!sa || !sb) return null;
+  const M = Array.from({ length: 8 }, () => Array(8).fill(0));
+  const y = Array(8).fill(0);
+  F.forEach((f, k) => {
+    const a = f[0] / sa, b = f[1] / sb, u = T[k][0], w = T[k][1];
+    const rows = [[[a, b, 1, 0, 0, 0, -a * u, -b * u], u],
+                  [[0, 0, 0, a, b, 1, -a * w, -b * w], w]];
+    for (const [row, t] of rows) for (let i = 0; i < 8; i++) {
+      if (!row[i]) continue;
+      y[i] += row[i] * t;
+      for (let j = 0; j < 8; j++) M[i][j] += row[i] * row[j];
+    }
+  });
+  const h = solve(M, y);
+  return h ? { h, sa, sb } : null;
+}
+function apply(fo, f) {
+  const a = f[0] / fo.sa, b = f[1] / fo.sb, h = fo.h;
+  const d = h[6] * a + h[7] * b + 1;
+  return [(h[0] * a + h[1] * b + h[2]) / d, (h[3] * a + h[4] * b + h[5]) / d];
+}
+function geoAngles(u, w, g) {
+  if (g.type === 'flat') {
+    const th = Math.atan(u * g.hw / g.dist);
+    const tv = Math.atan(w * (g.hh / g.dist) * Math.cos(th));
+    return [th, tv];
+  }
+  return [u * g.hw / g.dist, Math.atan(w * g.hh / g.dist)];
+}
+function geoForward(th, tv, g) {
+  let u, w;
+  if (g.type === 'flat') {
+    if (Math.abs(th) >= Math.PI / 2) return null;
+    u = Math.tan(th) * g.dist / g.hw;
+    w = Math.tan(tv) * g.dist / (g.hh * Math.cos(th));
+  } else {
+    u = th * g.dist / g.hw;
+    w = Math.tan(tv) * g.dist / g.hh;
+  }
+  return [u, w];
+}
+function cnt(th, tv, cH, cV) {
+  return [Math.round(th * cH / (2 * Math.PI)), Math.round(tv * cV / (2 * Math.PI))];
+}
+function calibrate(model, uH, uV, g, tH, tV) {
+  const F = [], T = [];
+  TGT.forEach(([u, w]) => {
+    const [th, tv] = geoAngles(u * E, w * E, g);
+    const c = cnt(th, tv, tH, tV);
+    F.push(feat(c[0], c[1], model, uH, uV));
+    T.push([u * E, w * E]);
+  });
+  return fit(F, T);
+}
+function errorGrid(model, uH, uV, g, tH, tV, fo) {
+  if (!fo) return { rms: NaN, max: NaN };
+  let sum = 0, max = 0, n = 0;
+  for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) {
+    const u = -0.95 + 0.095 * i, w = -0.95 + 0.095 * j;
+    const [th, tv] = geoAngles(u, w, g);
+    const c = cnt(th, tv, tH, tV);
+    const p = apply(fo, feat(c[0], c[1], model, uH, uV));
+    const e = Math.hypot(p[0] - u, p[1] - w) * 50;
+    sum += e * e; n++;
+    if (e > max) max = e;
+  }
+  return { rms: Math.sqrt(sum / n), max };
+}
+</script>
+
+<!-- ═════════════ INTERFAZ ═════════════ -->
+<script>
+const $ = id => document.getElementById(id);
+const num = id => parseFloat($(id).value) || 0;
+const D2R = Math.PI / 180;
+const f2 = (x, d = 2) => Number.isFinite(x) ? x.toFixed(d) : '—';
+let model = 'TAN';
+
+function geom() {
+  const type = document.querySelector('input[name=gtype]:checked').value;
+  const dist = num('dist'), ang = num('ang'), hh = num('hh');
+  const hw = type === 'flat' ? dist * Math.tan(ang * D2R) : dist * ang * D2R;
+  return { type, dist, hw, hh, ang };
+}
+function cprs() {
+  return { H: 2 * num('pprH') * num('redH'), V: 2 * num('pprV') * num('redV') };
+}
+function verdict(rms) {
+  if (!Number.isFinite(rms)) return ['singular', 'bad'];
+  if (rms < 0.5) return ['bien', 'ok'];
+  if (rms < 2) return ['aceptable', 'mid'];
+  return ['revisar', 'bad'];
+}
+
+function renderCPR() {
+  const c = cprs();
+  $('cprHout').textContent = `CPR_H = 2 × ${num('pprH')} × ${num('redH')} = ${f2(c.H, 0)} cuentas/vuelta`;
+  $('cprVout').textContent = `CPR_V = 2 × ${num('pprV')} × ${num('redV')} = ${f2(c.V, 0)} cuentas/vuelta`;
+  const m = num('meas360H'), calc = c.H;
+  const diff = 100 * (m - calc) / calc;
+  const cls = Math.abs(diff) < 0.5 ? 'ok' : Math.abs(diff) < 2 ? 'mid' : 'bad';
+  $('chkOut').innerHTML =
+    `Calculado: ${f2(calc, 0)} cuentas · Medido: ${m} cuentas\n` +
+    `Diferencia: <span class="${cls}">${f2(diff)} %</span> ` +
+    (Math.abs(diff) < 0.5 ? '→ el CPR calculado es correcto.' : '→ revisa PPR, reducción o si contaste 360° exactos.') +
+    `\nUna vuelta de 90° debería dar ${f2(m / 4, 0)} cuentas.`;
+  $('realH').textContent = f2(c.H, 0);
+  $('realV').textContent = f2(c.V, 0);
+}
+
+function renderGeom() {
+  const g = geom();
+  const isFlat = g.type === 'flat';
+  $('lblDist').textContent = isFlat ? 'Distancia pivote–pantalla D (m)' : 'Radio R de la pared (m)';
+  $('geoOut').textContent =
+    `Semiancho = ${f2(g.hw)} m  → ancho total ${f2(2 * g.hw)} m\n` +
+    `Semialto  = ${f2(g.hh)} m  → alto total  ${f2(2 * g.hh)} m\n` +
+    (isFlat ? `Semiángulo Θ = atan(semiancho / D)` : `Semiángulo Θ = semiancho / R (en radianes)`);
+  drawTop(g);
+  renderScreen();
+}
+
+function drawTop(g) {
+  const S = Math.min(200 / (g.dist * 1.2), 190 / Math.max(g.hw, 0.1));
+  const X0 = 210, Y0 = 240;
+  let d;
+  if (g.type === 'flat') {
+    const y = Y0 - S * g.dist;
+    d = `M ${X0 - S * g.hw} ${y} L ${X0 + S * g.hw} ${y}`;
+  } else {
+    const pts = [];
+    const n = 60, th = g.ang * D2R;
+    for (let i = 0; i <= n; i++) {
+      const a = -th + 2 * th * i / n;
+      pts.push([X0 + S * g.dist * Math.sin(a), Y0 - S * g.dist * Math.cos(a)]);
+    }
+    d = 'M ' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' L ');
+  }
+  $('screenPath').setAttribute('d', d);
+  const th = num('s1h') * D2R;
+  const L = g.dist * 1.25;
+  $('ray').setAttribute('x2', X0 + S * L * Math.sin(th));
+  $('ray').setAttribute('y2', Y0 - S * L * Math.cos(th));
+}
+
+function renderScreen() {
+  const g = geom(), c = cprs();
+  const th = num('s1h') * D2R, tv = num('s1v') * D2R;
+  const k = cnt(th, tv, c.H, c.V);
+  const p = geoForward(th, tv, g);
+  $('s1hv').textContent = num('s1h');
+  $('s1vv').textContent = num('s1v');
+  let txt = `θH = ${f2(num('s1h'), 1)}°   θV = ${f2(num('s1v'), 1)}°\n` +
+            `cuentas = ${k[0]} (H), ${k[1]} (V)\n`;
+  if (p) {
+    txt += `posición normalizada: u = ${f2(p[0], 2)}, w = ${f2(p[1], 2)}`;
+    if (Math.abs(p[0]) > 1 || Math.abs(p[1]) > 1) txt += '\n(fuera de la pantalla)';
+  } else txt += 'fuera de la pantalla';
+  $('out1').textContent = txt;
+  if (p) {
+    $('dot').setAttribute('cx', 150 + 140 * p[0]);
+    $('dot').setAttribute('cy', 89 + 79 * p[1]);
+  }
+}
+
+function setPreset(pct) {
+  const c = cprs();
+  $('useH').value = Math.round(c.H * (1 + pct / 100));
+  $('useV').value = Math.round(c.V * (1 + pct / 100));
+  renderSim();
+}
+
+function renderSim() {
+  const g = geom(), c = cprs();
+  const uH = num('useH') || c.H, uV = num('useV') || c.V;
+  const tbody = $('resTable');
+  let html = '';
+  for (const m of ['LIN', 'TAN', 'CIL']) {
+    const fo = calibrate(m, uH, uV, g, c.H, c.V);
+    const r = errorGrid(m, uH, uV, g, c.H, c.V, fo);
+    const [v, cls] = verdict(r.rms);
+    html += `<tr class="${m === model ? 'sel' : ''}"><td><b>${m}</b></td><td>${f2(r.rms)} %</td><td>${f2(r.max)} %</td><td class="${cls}">${v}</td></tr>`;
+  }
+  tbody.innerHTML = html;
+  let s = '';
+  for (const e of [-5, -2, 0, 2, 5]) {
+    const cu = Math.round(c.H * (1 + e / 100)), cv = Math.round(c.V * (1 + e / 100));
+    const fo = calibrate(model, cu, cv, g, c.H, c.V);
+    const r = errorGrid(model, cu, cv, g, c.H, c.V, fo);
+    s += `<tr><td>${e > 0 ? '+' : ''}${e} % (${cu} cuentas)</td><td>${f2(r.rms)} %</td><td>${f2(r.max)} %</td></tr>`;
+  }
+  $('sensTable').innerHTML = s;
+}
+
+function render() {
+  renderCPR();
+  renderGeom();
+  renderSim();
+}
+
+// Eventos
+document.querySelectorAll('input').forEach(el => el.addEventListener('input', render));
+document.querySelectorAll('input[name=gtype]').forEach(el => el.addEventListener('change', render));
+document.querySelectorAll('#modelRow button').forEach(b => b.addEventListener('click', () => {
+  model = b.dataset.m;
+  document.querySelectorAll('#modelRow button').forEach(x => x.classList.toggle('on', x === b));
+  renderSim();
+}));
+const presets = $('presets');
+for (const e of [-5, -2, 0, 2, 5]) {
+  const b = document.createElement('button');
+  b.textContent = (e > 0 ? '+' : '') + e + ' %';
+  b.onclick = () => setPreset(e);
+  presets.appendChild(b);
+}
+const bReal = document.createElement('button');
+bReal.textContent = 'usar CPR real';
+bReal.onclick = () => setPreset(0);
+presets.appendChild(bReal);
+render();
+</script>
+</body>
+</html>

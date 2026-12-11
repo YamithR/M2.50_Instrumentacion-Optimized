@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Calibración de torreta — mini juego</title>
+<style>
+  :root{--bg:#0b0f14;--panel:#121923;--line:#263241;--txt:#dfe7f1;--mut:#8796a8;--acc:#4da3ff;--ok:#3ddc84;--warn:#ffb020;--bad:#ff5a5a}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font-family:system-ui,"Segoe UI",Arial,sans-serif}
+  header{padding:12px 18px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+  header h1{margin:0;font-size:18px;letter-spacing:.5px}
+  header .sub{color:var(--mut);font-size:13px}
+  .layout{display:grid;grid-template-columns:260px 1fr 260px;gap:12px;padding:12px;max-width:1280px;margin:0 auto}
+  @media(max-width:1000px){.layout{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .card h3{margin:2px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:1px;color:var(--mut)}
+  label{display:block;font-size:12.5px;color:var(--mut);margin:7px 0 2px}
+  input[type=number]{width:100%;background:#0b1118;color:var(--txt);border:1px solid var(--line);border-radius:6px;padding:5px;font-size:13px}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  button{background:#1b2633;color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:7px 10px;margin:3px 3px 3px 0;cursor:pointer;font-size:13px}
+  button:hover{border-color:var(--acc)}
+  button.on{background:var(--acc);color:#06121f;border-color:var(--acc);font-weight:600}
+  button.big{width:100%;padding:10px;font-size:14px;font-weight:600;background:#1f4d7a;border-color:#2e6aa3}
+  canvas{width:100%;height:auto;display:block;border-radius:8px;background:#0d1117;border:1px solid var(--line)}
+  .hud{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+  .hud div{background:#0b1118;border:1px solid var(--line);border-radius:8px;padding:7px 8px}
+  .hud b{display:block;font-size:11px;color:var(--mut);font-weight:500;text-transform:uppercase}
+  .hud span{font-family:Consolas,monospace;font-size:15px}
+  .msg{font-size:14px;min-height:92px;line-height:1.5}
+  .stars{font-size:26px;letter-spacing:4px;color:var(--warn)}
+  .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+  .tip{font-size:12.5px;color:var(--mut);margin-top:8px;line-height:1.45}
+  .legend{font-size:12px;color:var(--mut);line-height:1.8}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+  kbd{background:#0b1118;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:11px;color:var(--txt)}
+  .radio{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>CALIBRACIÓN DE TORRETA — mini juego</h1>
+    <div class="sub">Tu mira roja es lo que apunta el arma. El cursor azul es lo que ve el PC. Hazlos coincidir.</div>
+  </div>
+  <div class="sub">Controles: ratón / flechas o WASD mueven la mira · <kbd>ESPACIO</kbd> dispara o fija · <kbd>P</kbd> práctica · <kbd>R</kbd> reinicia</div>
+</header>
+
+<div class="layout">
+
+  <!-- ══════════ IZQUIERDA: AJUSTES ══════════ -->
+  <aside class="card">
+    <h3>Pantalla</h3>
+    <div class="radio">
+      <label><input type="radio" name="gtype" value="flat"> Plana</label>
+      <label><input type="radio" name="gtype" value="cyl" checked> Cilíndrica</label>
+    </div>
+    <label id="lblDist">Radio R (m)</label><input type="number" id="dist" value="2.57" step="0.01">
+    <label>Semiángulo Θ (°)</label><input type="number" id="ang" value="60" step="1" min="5" max="85">
+    <label>Semialto (m)</label><input type="number" id="hh" value="1.44" step="0.01">
+
+    <h3 style="margin-top:14px">Encoder (hardware)</h3>
+    <div class="pair">
+      <div><label>CPR real H</label><input type="number" id="tH" value="2400"></div>
+      <div><label>CPR real V</label><input type="number" id="tV" value="2400"></div>
+    </div>
+    <div class="tip">Es el CPR físico. En la vida real se mide girando 360° (sección 2 del simulador de texto).</div>
+
+    <h3 style="margin-top:14px">Software</h3>
+    <div class="pair">
+      <div><label>CPR usado H</label><input type="number" id="uH" value="2400"></div>
+      <div><label>CPR usado V</label><input type="number" id="uV" value="2400"></div>
+    </div>
+    <label>Modelo</label>
+    <div id="modelRow">
+      <button data-m="LIN">LIN</button><button data-m="TAN" class="on">TAN</button><button data-m="CIL">CIL</button>
+    </div>
+    <div class="tip">Cambiar CPR o modelo recalcula la calibración sin repetir los puntos. Cambiar la pantalla o el CPR real reinicia la misión.</div>
+
+    <h3 style="margin-top:14px">Acciones</h3>
+    <button class="big" id="btnReset">Nueva misión (R)</button>
+    <button class="big" id="btnPractice" style="margin-top:6px">Práctica de tiro (P)</button>
+  </aside>
+
+  <!-- ══════════ CENTRO: JUEGO ══════════ -->
+  <main class="card" style="padding:10px">
+    <canvas id="scr" width="640" height="360"></canvas>
+    <div class="hud">
+      <div><b>Cuentas H / V</b><span id="hCnt">—</span></div>
+      <div><b>Giro θH / θV</b><span id="hAng">—</span></div>
+      <div><b>Cursor PC (u, w)</b><span id="hCur">sin calibrar</span></div>
+      <div><b>Error mira-cursor</b><span id="hErr">—</span></div>
+    </div>
+    <div class="legend" style="margin-top:8px">
+      <span><span class="dot" style="background:#ff5a5a"></span>Mira del arma (real)</span>
+      <span><span class="dot" style="background:#4da3ff"></span>Cursor del PC (calibrado)</span>
+      <span><span class="dot" style="background:#ffb020"></span>Objetivo actual</span>
+      <span><span class="dot" style="background:#3ddc84"></span>Objetivo ya fijado</span>
+    </div>
+  </main>
+
+  <!-- ══════════ DERECHA: TORRETA + RESULTADOS ══════════ -->
+  <aside class="card">
+    <h3>Torreta</h3>
+    <canvas id="dial" width="220" height="220"></canvas>
+    <h3 style="margin-top:14px">Estado</h3>
+    <div class="msg" id="msg"></div>
+  </aside>
+
+</div>
+
+<!-- ═════════════ NÚCLEO MATEMÁTICO (mismo que el simulador de texto, verificado) ═════════════ -->
+<script id="core">
+const E = 0.96;
+const TGT = [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]];
+const NAMES = ['CENTRO', 'SUP-IZQ', 'SUP-DER', 'INF-DER', 'INF-IZQ'];
+
+function solve(M, y) {
+  const n = y.length;
+  const A = M.map((r, i) => [...r, y[i]]);
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-12) return null;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = A[r][c] / A[c][c];
+      if (!f) continue;
+      for (let k = c; k <= n; k++) A[r][k] -= f * A[c][k];
+    }
+  }
+  return A.map((r, i) => r[n] / r[i]);
+}
+function feat(dh, dv, model, cH, cV) {
+  if (model === 'LIN') return [dh, dv];
+  const th = dh * 2 * Math.PI / cH;
+  const tv = dv * 2 * Math.PI / cV;
+  if (model === 'TAN') return [Math.tan(th), Math.tan(tv) / Math.cos(th)];
+  return [th, Math.tan(tv)];
+}
+function fit(F, T) {
+  const sa = Math.max(...F.map(f => Math.abs(f[0])));
+  const sb = Math.max(...F.map(f => Math.abs(f[1])));
+  if (!sa || !sb) return null;
+  const M = Array.from({ length: 8 }, () => Array(8).fill(0));
+  const y = Array(8).fill(0);
+  F.forEach((f, k) => {
+    const a = f[0] / sa, b = f[1] / sb, u = T[k][0], w = T[k][1];
+    const rows = [[[a, b, 1, 0, 0, 0, -a * u, -b * u], u],
+                  [[0, 0, 0, a, b, 1, -a * w, -b * w], w]];
+    for (const [row, t] of rows) for (let i = 0; i < 8; i++) {
+      if (!row[i]) continue;
+      y[i] += row[i] * t;
+      for (let j = 0; j < 8; j++) M[i][j] += row[i] * row[j];
+    }
+  });
+  const h = solve(M, y);
+  return h ? { h, sa, sb } : null;
+}
+function apply(fo, f) {
+  const a = f[0] / fo.sa, b = f[1] / fo.sb, h = fo.h;
+  const d = h[6] * a + h[7] * b + 1;
+  return [(h[0] * a + h[1] * b + h[2]) / d, (h[3] * a + h[4] * b + h[5]) / d];
+}
+function geoAngles(u, w, g) {
+  if (g.type === 'flat') {
+    const th = Math.atan(u * g.hw / g.dist);
+    const tv = Math.atan(w * (g.hh / g.dist) * Math.cos(th));
+    return [th, tv];
+  }
+  return [u * g.hw / g.dist, Math.atan(w * g.hh / g.dist)];
+}
+function geoForward(th, tv, g) {
+  let u, w;
+  if (g.type === 'flat') {
+    if (Math.abs(th) >= Math.PI / 2) return null;
+    u = Math.tan(th) * g.dist / g.hw;
+    w = Math.tan(tv) * g.dist / (g.hh * Math.cos(th));
+  } else {
+    u = th * g.dist / g.hw;
+    w = Math.tan(tv) * g.dist / g.hh;
+  }
+  return [u, w];
+}
+function cnt(th, tv, cH, cV) {
+  return [Math.round(th * cH / (2 * Math.PI)), Math.round(tv * cV / (2 * Math.PI))];
+}
+function errorGrid(model, uH, uV, g, tH, tV, fo) {
+  if (!fo) return { rms: NaN, max: NaN };
+  let sum = 0, max = 0, n = 0;
+  for (let i = 0; i <= 20; i++) for (let j = 0; j <= 20; j++) {
+    const u = -0.95 + 0.095 * i, w = -0.95 + 0.095 * j;
+    const [th, tv] = geoAngles(u, w, g);
+    const c = cnt(th, tv, tH, tV);
+    const p = apply(fo, feat(c[0], c[1], model, uH, uV));
+    const e = Math.hypot(p[0] - u, p[1] - w) * 50;
+    sum += e * e; n++;
+    if (e > max) max = e;
+  }
+  return { rms: Math.sqrt(sum / n), max };
+}
+</script>
+
+<!-- ═════════════ JUEGO ═════════════ -->
+<script>
+const $ = id => document.getElementById(id);
+const num = id => parseFloat($(id).value) || 0;
+const D2R = Math.PI / 180;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const TOL = 0.03;        // radio de captura (unidades normalizadas; 1 = medio ancho)
+const HIT = 0.07;        // radio de acierto en práctica
+
+const cv = $('scr'), ctx = cv.getContext('2d');
+const dvc = $('dial'), dctx = dvc.getContext('2d');
+const W = cv.width, H = cv.height, CX = W / 2, CY = H / 2, SX = W * 0.44, SY = H * 0.44;
+
+const S = {
+  mode: 'mission',      // 'mission' | 'results' | 'practice' | 'done'
+  step: 0, caps: [],
+  aimU: 0, aimW: 0, prevU: 0, prevW: 0,
+  dwell: 0, flash: 0, model: 'TAN',
+  fo: null, rms: NaN, max: NaN,
+  view: null, practice: null, keys: {}, last: performance.now(),
+  hitFlash: 0, missFlash: 0, clock: 0,
+};
+
+function geom() {
+  const type = document.querySelector('input[name=gtype]:checked').value;
+  const dist = num('dist'), ang = num('ang'), hh = num('hh');
+  const hw = type === 'flat' ? dist * Math.tan(ang * D2R) : dist * ang * D2R;
+  return { type, dist, hw, hh };
+}
+function cprT() { return { H: num('tH'), V: num('tV') }; }
+function cprU() { return { H: num('uH') || num('tH'), V: num('uV') || num('tV') }; }
+function mTargets() { return TGT.map(([u, w]) => [u * E, w * E]); }
+
+// ── Cálculo de la vista en cada cuadro ─────────────────────────────────
+function computeView() {
+  const g = geom(), T = cprT(), U = cprU();
+  const a = geoAngles(S.aimU, S.aimW, g);
+  const k = cnt(a[0], a[1], T.H, T.V);                       // lo que lee el encoder
+  const q = geoForward(k[0] * 2 * Math.PI / T.H, k[1] * 2 * Math.PI / T.V, g);
+  const trueAim = q || [S.aimU, S.aimW];                     // mira real (cuantizada)
+  const cur = S.fo ? apply(S.fo, feat(k[0], k[1], S.model, U.H, U.V)) : null;
+  S.view = { g, T, U, k, trueAim, cur };
+}
+
+// ── Calibración ────────────────────────────────────────────────────────
+function capture() {
+  // Se registran las cuentas REALES del encoder y la posición REAL de la mira
+  // en el momento de fijar (no el objetivo ideal).
+  computeView();
+  const v = S.view;
+  S.caps.push({ k: v.k.slice(), T: v.trueAim.slice() });
+  S.dwell = 0; S.flash = 0.5; S.step++;
+  if (S.step >= 5) finishCal();
+}
+function refit() {
+  if (S.caps.length < 5) return;
+  const g = geom(), T = cprT(), U = cprU();
+  const F = S.caps.map(c => feat(c.k[0], c.k[1], S.model, U.H, U.V));
+  S.fo = fit(F, S.caps.map(c => c.T));
+  const r = errorGrid(S.model, U.H, U.V, g, T.H, T.V, S.fo);
+  S.rms = r.rms; S.max = r.max;
+}
+function finishCal() {
+  refit();
+  S.mode = 'results';
+  showResults();
+}
+function reset() {
+  S.mode = 'mission'; S.step = 0; S.caps = []; S.fo = null;
+  S.rms = NaN; S.max = NaN; S.dwell = 0; S.practice = null;
+  S.flash = 0; S.hitFlash = 0; S.missFlash = 0;
+  showMission();
+}
+
+// ── Práctica de tiro: el disparo sale por el cursor del PC ─────────────
+function randT() { return [rnd(-0.85, 0.85), rnd(-0.85, 0.85)]; }
+function startPractice() {
+  if (!S.fo) { $('msg').innerHTML = '<span class="warn">Termina la calibración primero.</span>'; return; }
+  S.mode = 'practice';
+  S.practice = { t: 60, hits: 0, miss: 0, tg: randT() };
+}
+function endPractice() {
+  S.mode = 'done';
+  const p = S.practice, n = p.hits + p.miss;
+  const acc = n ? (100 * p.hits / n) : 0;
+  $('msg').innerHTML =
+    `<b>Práctica terminada</b><br>Aciertos: <span class="ok">${p.hits}</span> · Fallos: <span class="bad">${p.miss}</span><br>` +
+    `Precisión: ${acc.toFixed(0)} %<br><span class="tip">Pulsa P para otra ronda o R para una misión nueva.</span>`;
+}
+
+// ── Disparo / acción principal (ESPACIO o clic) ────────────────────────
+function action() {
+  computeView();                       // vista fresca: no depende del último cuadro dibujado
+  if (S.mode === 'mission') {
+    const tg = mTargets()[S.step];
+    const d = Math.hypot(S.view.trueAim[0] - tg[0], S.view.trueAim[1] - tg[1]);
+    if (d < TOL) capture();
+    else $('msg').innerHTML = '<span class="warn">Aún lejos del objetivo. Acércate y espera a que se fije.</span>';
+  } else if (S.mode === 'practice') {
+    const cur = S.view && S.view.cur;
+    if (!cur) return;
+    const d = Math.hypot(cur[0] - S.practice.tg[0], cur[1] - S.practice.tg[1]);
+    if (d < HIT) { S.practice.hits++; S.practice.tg = randT(); S.hitFlash = 0.35; }
+    else { S.practice.miss++; S.missFlash = 0.35; }
+  }
+}
+
+// ── Mensajes ───────────────────────────────────────────────────────────
+function showMission() {
+  const n = S.step;
+  $('msg').innerHTML =
+    `<b>Misión de calibración</b><br>Objetivo ${Math.min(n + 1, 5)}/5: <span class="warn">${NAMES[Math.min(n, 4)]}</span><br>` +
+    `Lleva la mira roja al círculo ámbar y mantenla quieta 0,6 s (o pulsa ESPACIO).`;
+}
+function stars(rms) {
+  if (!Number.isFinite(rms)) return '—';
+  return rms < 0.5 ? '★★★' : rms < 2 ? '★★☆' : rms < 5 ? '★☆☆' : '☆☆☆';
+}
+function hints() {
+  const g = geom(), T = cprT(), U = cprU(), out = [];
+  if (U.H !== T.H || U.V !== T.V) out.push(`El CPR usado (${U.H}/${U.V}) no coincide con el real (${T.H}/${T.V}).`);
+  if (g.type === 'flat' && S.model !== 'TAN') out.push('Pantalla plana: el modelo que encaja es TAN.');
+  if (g.type === 'cyl' && S.model === 'TAN') out.push('Pared cilíndrica: TAN no encaja. Prueba CIL.');
+  if (g.type === 'cyl' && S.model === 'LIN') out.push('LIN es aproximado en pared cilíndrica; CIL es el exacto.');
+  return out;
+}
+function showResults() {
+  const r = S.rms;
+  const cls = r < 0.5 ? 'ok' : r < 2 ? 'warn' : 'bad';
+  const h = hints().map(x => `<li>${x}</li>`).join('');
+  $('msg').innerHTML =
+    `<div class="stars">${stars(r)}</div>` +
+    `Modelo <b>${S.model}</b> · error RMS <span class="${cls}">${Number.isFinite(r) ? r.toFixed(2) : '—'} %</span>` +
+    ` · máximo ${Number.isFinite(S.max) ? S.max.toFixed(2) : '—'} %<br>` +
+    (h ? `<ul class="tip" style="margin:6px 0 0 16px;padding:0">${h}</ul>` : '<span class="ok">Sin pistas: la configuración encaja.</span>') +
+    `<br><span class="tip">Pulsa <kbd>P</kbd> para practicar o <kbd>R</kbd> para repetir la misión.</span>`;
+}
+
+// ── Bucle principal ────────────────────────────────────────────────────
+function tick(now) {
+  const dt = Math.min(0.05, (now - S.last) / 1000); S.last = now;
+  const sp = 0.6 * dt;
+  if (S.keys.l) S.aimU -= sp;
+  if (S.keys.r) S.aimU += sp;
+  if (S.keys.u) S.aimW -= sp;
+  if (S.keys.d) S.aimW += sp;
+  S.aimU = clamp(S.aimU, -1.15, 1.15);
+  S.aimW = clamp(S.aimW, -1.15, 1.15);
+  const speed = Math.hypot(S.aimU - S.prevU, S.aimW - S.prevW) / Math.max(dt, 1e-3);
+  S.prevU = S.aimU; S.prevW = S.aimW;
+
+  computeView();
+  if (S.mode === 'mission') {
+    const tg = mTargets()[S.step];
+    const d = Math.hypot(S.view.trueAim[0] - tg[0], S.view.trueAim[1] - tg[1]);
+    S.dist = d;
+    S.dwell = (d < TOL && speed < 0.3) ? S.dwell + dt : 0;
+    if (S.dwell >= 0.6) capture();
+  }
+  if (S.mode === 'practice') {
+    S.practice.t -= dt;
+    if (S.practice.t <= 0) endPractice();
+  }
+  S.flash = Math.max(0, S.flash - dt);
+  S.hitFlash = Math.max(0, S.hitFlash - dt);
+  S.missFlash = Math.max(0, S.missFlash - dt);
+  S.clock += dt;
+
+  draw();
+  drawDial();
+  updateHUD();
+  requestAnimationFrame(tick);
+}
+
+// ── Dibujo de la pantalla ──────────────────────────────────────────────
+function px(u, w) { return [CX + u * SX, CY + w * SY]; }
+function cross(x, y, r, col) {
+  ctx.strokeStyle = col; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x - r, y); ctx.lineTo(x + r, y);
+  ctx.moveTo(x, y - r); ctx.lineTo(x, y + r);
+  ctx.stroke();
+}
+function ring(x, y, r, col, w = 2) {
+  ctx.strokeStyle = col; ctx.lineWidth = w;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke();
+}
+function draw() {
+  ctx.fillStyle = '#0d1117'; ctx.fillRect(0, 0, W, H);
+  // rejilla
+  ctx.strokeStyle = '#18212c'; ctx.lineWidth = 1;
+  for (const v of [-1, -0.5, 0, 0.5, 1]) {
+    let a = px(v, -1), b = px(v, 1);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    a = px(-1, v); b = px(1, v);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  const tl = px(-1, -1), br = px(1, 1);
+  ctx.strokeStyle = '#4b5563'; ctx.lineWidth = 2;
+  ctx.strokeRect(tl[0], tl[1], br[0] - tl[0], br[1] - tl[1]);
+
+  const rTol = TOL * SX;
+  if (S.mode === 'mission' || S.mode === 'results') {
+    const T = mTargets();
+    T.forEach((t, i) => {
+      const [x, y] = px(t[0], t[1]);
+      if (i < S.step) { ring(x, y, rTol, '#3ddc84', 3); }
+      else if (i === S.step && S.mode === 'mission') {
+        const pulse = 0.5 + 0.5 * Math.sin(S.clock * 6);
+        ring(x, y, rTol + 3 * pulse, '#ffb020', 3);
+        ctx.fillStyle = '#ffb020'; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+      } else { ring(x, y, rTol, '#33404f', 1); }
+    });
+    if (S.flash > 0 && S.caps.length) {
+      const last = S.caps[S.caps.length - 1].T;
+      const [x, y] = px(last[0], last[1]);
+      ring(x, y, rTol + 40 * (0.5 - S.flash), '#3ddc84', 2);
+    }
+  }
+  if (S.mode === 'practice' && S.practice) {
+    const [x, y] = px(S.practice.tg[0], S.practice.tg[1]);
+    ring(x, y, HIT * SX, '#ffb020', 3);
+    ctx.fillStyle = '#ffb020'; ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+  }
+
+  const v = S.view;
+  if (v) {
+    const [rx, ry] = px(v.trueAim[0], v.trueAim[1]);
+    if (v.cur) {
+      const [cx2, cy2] = px(v.cur[0], v.cur[1]);
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(cx2, cy2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#4da3ff'; ctx.beginPath(); ctx.arc(cx2, cy2, 6, 0, 7); ctx.fill();
+      cross(cx2, cy2, 14, '#4da3ff');
+      if (S.missFlash > 0) ring(cx2, cy2, 22, '#ff5a5a', 2);
+      if (S.hitFlash > 0) ring(cx2, cy2, 24, '#3ddc84', 3);
+    }
+    ring(rx, ry, 10, '#ff5a5a', 2);
+    cross(rx, ry, 18, '#ff5a5a');
+  }
+  if (S.mode === 'practice' && S.practice) {
+    ctx.fillStyle = '#dfe7f1'; ctx.font = '14px Consolas,monospace';
+    ctx.fillText(`Tiempo ${S.practice.t.toFixed(0)} s · Aciertos ${S.practice.hits} · Fallos ${S.practice.miss}`, 12, 22);
+  }
+  if (S.mode === 'mission') {
+    ctx.fillStyle = '#8796a8'; ctx.font = '13px system-ui,Arial';
+    ctx.fillText(`Objetivo ${Math.min(S.step + 1, 5)}/5 · ${NAMES[Math.min(S.step, 4)]}`, 12, 20);
+    if (S.dwell > 0) {
+      const f = clamp(S.dwell / 0.6, 0, 1);
+      ctx.strokeStyle = '#ffb020'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(CX, H - 26, 14, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * f); ctx.stroke();
+    }
+  }
+}
+
+// ── Dial de la torreta ─────────────────────────────────────────────────
+function drawDial() {
+  const v = S.view, c = 110, R = 88;
+  dctx.clearRect(0, 0, 220, 220);
+  dctx.strokeStyle = '#263241'; dctx.lineWidth = 2;
+  dctx.beginPath(); dctx.arc(c, c, R, 0, 7); dctx.stroke();
+  for (let a = -90; a <= 90; a += 30) {
+    const r = a * D2R;
+    dctx.beginPath();
+    dctx.moveTo(c + (R - 8) * Math.sin(r), c - (R - 8) * Math.cos(r));
+    dctx.lineTo(c + R * Math.sin(r), c - R * Math.cos(r));
+    dctx.stroke();
+  }
+  if (v) {
+    const a = geoAngles(S.aimU, S.aimW, v.g);
+    const r = a[0];
+    dctx.strokeStyle = '#ff5a5a'; dctx.lineWidth = 3;
+    dctx.beginPath(); dctx.moveTo(c, c);
+    dctx.lineTo(c + (R - 6) * Math.sin(r), c - (R - 6) * Math.cos(r)); dctx.stroke();
+    // barra de elevación
+    const e = clamp(a[1] / (30 * D2R), -1, 1);
+    dctx.fillStyle = '#0b1118'; dctx.fillRect(184, 20, 14, 180);
+    dctx.fillStyle = '#4da3ff'; dctx.fillRect(184, c - e * 90, 14, e * 90 || 0.01);
+    dctx.strokeStyle = '#8796a8'; dctx.lineWidth = 1; dctx.strokeRect(184, 20, 14, 180);
+  }
+  dctx.fillStyle = '#8796a8'; dctx.font = '11px system-ui,Arial';
+  dctx.fillText('θH (giro)', 70, 214);
+  dctx.fillText('θV', 186, 14);
+}
+
+function updateHUD() {
+  const v = S.view; if (!v) return;
+  $('hCnt').textContent = `${v.k[0]} / ${v.k[1]}`;
+  const a = geoAngles(S.aimU, S.aimW, v.g);
+  $('hAng').textContent = `${(a[0] / D2R).toFixed(1)}° / ${(a[1] / D2R).toFixed(1)}°`;
+  if (v.cur) {
+    $('hCur').textContent = `${v.cur[0].toFixed(2)}, ${v.cur[1].toFixed(2)}`;
+    const e = Math.hypot(v.cur[0] - v.trueAim[0], v.cur[1] - v.trueAim[1]) * 50;
+    $('hErr').textContent = `${e.toFixed(2)} %`;
+    $('hErr').className = e < 0.5 ? 'ok' : e < 2 ? 'warn' : 'bad';
+  } else {
+    $('hCur').textContent = 'sin calibrar';
+    $('hErr').textContent = '—';
+  }
+  if (S.mode === 'practice' && S.practice) $('msg').innerHTML =
+    `<b>Práctica de tiro</b><br>Mueve la mira hasta que el <span class="legend"><span class="dot" style="background:#4da3ff"></span>cursor azul</span> caiga en el círculo ámbar y pulsa ESPACIO o clic.<br>` +
+    `Tiempo: <b>${S.practice.t.toFixed(0)} s</b> · Aciertos: <span class="ok">${S.practice.hits}</span> · Fallos: <span class="bad">${S.practice.miss}</span>`;
+}
+
+// ── Entrada ────────────────────────────────────────────────────────────
+const KEYMAP = { arrowleft: 'l', a: 'l', arrowright: 'r', d: 'r', arrowup: 'u', w: 'u', arrowdown: 'd', s: 'd' };
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (KEYMAP[k]) { S.keys[KEYMAP[k]] = true; e.preventDefault(); }
+  if (k === ' ') { e.preventDefault(); action(); }
+  if (k === 'r') reset();
+  if (k === 'p') startPractice();
+});
+addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (KEYMAP[k]) S.keys[KEYMAP[k]] = false;
+});
+cv.addEventListener('mousemove', e => {
+  const r = cv.getBoundingClientRect();
+  S.aimU = ((e.clientX - r.left) * (W / r.width) - CX) / SX;
+  S.aimW = ((e.clientY - r.top) * (H / r.height) - CY) / SY;
+});
+cv.addEventListener('mousedown', action);
+
+document.querySelectorAll('input[name=gtype]').forEach(el => el.addEventListener('change', () => {
+  $('lblDist').textContent = geom().type === 'flat' ? 'Distancia D (m)' : 'Radio R (m)';
+  reset();
+}));
+['dist', 'ang', 'hh', 'tH', 'tV'].forEach(id => $(id).addEventListener('change', reset));
+['uH', 'uV'].forEach(id => $(id).addEventListener('input', () => { refit(); if (S.mode === 'results') showResults(); }));
+document.querySelectorAll('#modelRow button').forEach(b => b.addEventListener('click', () => {
+  S.model = b.dataset.m;
+  document.querySelectorAll('#modelRow button').forEach(x => x.classList.toggle('on', x === b));
+  refit();
+  if (S.mode === 'results') showResults();
+}));
+$('btnReset').onclick = reset;
+$('btnPractice').onclick = startPractice;
+
+S.view = null;
+showMission();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
