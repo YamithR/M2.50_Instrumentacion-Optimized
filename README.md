@@ -382,3 +382,9 @@ Script inicia
 | **Total** | **24 archivos** | **~2300** |
 
 **Reducción vs proyecto de referencia:** se elimina servidor HTTP/WebSocket, WiFi stack, IMU/giroscopio, toda la capa web (HTML/JS/CSS) y el servidor de archivos estáticos. El HID y la lógica de sensores/actuadores se conservan y optimizan.
+
+```
+cd "C:\Users\YamithR\Documents\GitHub\M2.50_Instrumentacion-Optimized\daq_app"
+python -m pip install -r requirements.txt
+python main.py
+```
