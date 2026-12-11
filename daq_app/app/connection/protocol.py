@@ -67,6 +67,7 @@ class CalState:
     n: int = 0
     stable: bool = False
     model_tan: bool = True
+    model_cil: bool = False
     calibrated: bool = False
     active: bool = False
     error: int = cal.ERR_NONE
@@ -84,6 +85,7 @@ class CalState:
         return cls(state=d["state"], step=d["step"], n=d["n"],
                    stable=bool(fl & cal.F_STABLE),
                    model_tan=bool(fl & cal.F_TAN),
+                   model_cil=bool(fl & cal.F_CIL),
                    calibrated=bool(fl & cal.F_CALIBRATED),
                    active=bool(fl & cal.F_ACTIVE),
                    error=d["error"], cpr_h=d["cpr_h"], cpr_v=d["cpr_v"],
@@ -97,6 +99,16 @@ class CalState:
         firmware (lo usa el simulador para ser 1:1 con el hardware)."""
         return cls.from_dict(cal.unpack_host_state(
             cal.pack_host_state(sess, h, v, stable)))
+
+    @property
+    def model_code(self) -> int:
+        """0 LIN · 1 TAN · 2 CIL (mismo código que el comando 0x06)."""
+        return cal.MODEL_CYLINDRICAL if self.model_cil else (
+            cal.MODEL_TANGENTIAL if self.model_tan else cal.MODEL_LINEAR)
+
+    @property
+    def model_name(self) -> str:
+        return cal.MODEL_NAMES[self.model_code]
 
     @property
     def target_name(self) -> str:
@@ -207,9 +219,9 @@ def build_cal_action(act: int) -> bytes:
     return bytes([CMD_MAGIC, CMD_CAL_ACTION, act & 0xFF])
 
 
-def build_cal_model(tangential: bool) -> bytes:
-    """Comando 0xBB 0x06 <0|1> — modelo LIN / TAN."""
-    return bytes([CMD_MAGIC, CMD_CAL_MODEL, 1 if tangential else 0])
+def build_cal_model(model: int) -> bytes:
+    """Comando 0xBB 0x06 <0 LIN | 1 TAN | 2 CIL>."""
+    return bytes([CMD_MAGIC, CMD_CAL_MODEL, int(model) & 0xFF])
 
 
 def build_cal_cpr(axis: str, cpr: int) -> bytes:

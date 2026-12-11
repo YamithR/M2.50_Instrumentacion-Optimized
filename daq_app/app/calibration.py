@@ -18,10 +18,13 @@
 #     plano (tanθH, tanθV/cosθH), con ángulos relativos al punto Centro.
 #     Una homografía entre dos planos es exacta para la proyección central,
 #     por eso TAN + 5 puntos no necesita conocer la distancia a la pantalla.
+#     CIL = pared cilíndrica centrada en el arma: (θH, tanθV). El arco
+#     horizontal es lineal en el ángulo; la vertical sigue la proyección.
+#     Con 5 puntos la homografía degenera en afín (exacta para CIL).
 #
 # Protocolo (mismos códigos por USB 0xBB cmd arg y por ESPNow 0xCB):
 #   CMD_CAL_ACTION 0x05  arg = ACT_*
-#   CMD_CAL_MODEL  0x06  arg = 0 LIN · 1 TAN
+#   CMD_CAL_MODEL  0x06  arg = 0 LIN · 1 TAN · 2 CIL
 #   CMD_CAL_CPR_H_HI/LO 0x07/0x08 · CMD_CAL_CPR_V_HI/LO 0x09/0x0A (uint16)
 
 import math
@@ -30,7 +33,8 @@ import struct
 # ── Modelos ──────────────────────────────────────────────────────────────
 MODEL_LINEAR = 0
 MODEL_TANGENTIAL = 1
-MODEL_NAMES = ("LIN", "TAN")
+MODEL_CYLINDRICAL = 2
+MODEL_NAMES = ("LIN", "TAN", "CIL")
 
 # ── Estados del asistente ────────────────────────────────────────────────
 ST_IDLE = 0
@@ -80,6 +84,7 @@ F_TAN = 0x02
 F_CALIBRATED = 0x04
 F_ACTIVE = 0x08
 F_MONITOR = 0x10
+F_CIL = 0x20            # modelo cilíndrico (0xAC y 0xCA)
 
 # ── Parámetros ───────────────────────────────────────────────────────────
 EDGE_FRAC = 0.96        # objetivos a ±0.96 para que el cursor quede visible
@@ -161,12 +166,22 @@ def _solve(M, y):
     return x
 
 
+def norm_model(model):
+    """Código de modelo válido (0 LIN, 1 TAN, 2 CIL). Cualquier otro valor
+    se trata como TAN, que es el modelo por defecto."""
+    m = int(model)
+    return m if m in (MODEL_LINEAR, MODEL_TANGENTIAL, MODEL_CYLINDRICAL) \
+        else MODEL_TANGENTIAL
+
+
 def features(dh, dv, model, cpr_h, cpr_v):
     """Rasgos a partir de cuentas RELATIVAS al punto Centro."""
     if model == MODEL_LINEAR:
         return float(dh), float(dv)
     th = clamp(dh * 2.0 * math.pi / cpr_h, -ANGLE_LIMIT, ANGLE_LIMIT)
     tv = clamp(dv * 2.0 * math.pi / cpr_v, -ANGLE_LIMIT, ANGLE_LIMIT)
+    if model == MODEL_CYLINDRICAL:
+        return th, math.tan(tv)
     return math.tan(th), math.tan(tv) / math.cos(th)
 
 
@@ -207,7 +222,7 @@ class CalibrationModel:
                  edge=EDGE_FRAC):
         self.cpr_h = int(cpr_h)
         self.cpr_v = int(cpr_v)
-        self.model = MODEL_TANGENTIAL if model else MODEL_LINEAR
+        self.model = norm_model(model)
         self.edge = float(edge)
         self.points = None          # [(h, v), ...] en el marco de captura
         self.offset_h = 0           # traslación del re-centrado
@@ -312,7 +327,7 @@ class CalibrationModel:
 
     # ── Cambios en caliente ──────────────────────────────────────────────
     def set_model(self, model):
-        self.model = MODEL_TANGENTIAL if model else MODEL_LINEAR
+        self.model = norm_model(model)
         if self.points:
             if self._refit():
                 self._fit = None
@@ -364,7 +379,7 @@ class CalibrationModel:
     def from_dict(self, d):
         if d.get("schema") != SCHEMA:
             return False
-        self.model = MODEL_TANGENTIAL if d.get("model", 1) else MODEL_LINEAR
+        self.model = norm_model(d.get("model", MODEL_TANGENTIAL))
         self.cpr_h = int(d.get("cpr_h", self.cpr_h))
         self.cpr_v = int(d.get("cpr_v", self.cpr_v))
         self.edge = float(d.get("edge", self.edge))
@@ -518,6 +533,7 @@ class CalSession:
         m = self.model
         return ((F_STABLE if stable else 0)
                 | (F_TAN if m.model == MODEL_TANGENTIAL else 0)
+                | (F_CIL if m.model == MODEL_CYLINDRICAL else 0)
                 | (F_CALIBRATED if m.calibrated else 0)
                 | (F_ACTIVE if self.active else 0)
                 | (F_MONITOR if monitor else 0))

@@ -159,7 +159,7 @@ class MainWindow(QMainWindow):
             if cmd == cal.CMD_CAL_ACTION:
                 self._usb.send_command(build_cal_action(arg))
             elif cmd == cal.CMD_CAL_MODEL:
-                self._usb.send_command(build_cal_model(bool(arg)))
+                self._usb.send_command(build_cal_model(arg))
 
     def _send_cpr(self, axis: str, cpr: int):
         if self._use_sim:

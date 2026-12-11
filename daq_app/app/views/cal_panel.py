@@ -126,7 +126,7 @@ class CalPanel(QGroupBox):
         row = QHBoxLayout()
         row.addWidget(QLabel("Modelo:"))
         self._model = QComboBox()
-        self._model.addItems(["Lineal", "Tangencial"])
+        self._model.addItems(["Lineal", "Tangencial", "Cilíndrica"])
         self._model.setCurrentIndex(1)
         self._model.activated.connect(
             lambda i: self.cal_command.emit(cal.CMD_CAL_MODEL, i))
@@ -165,7 +165,7 @@ class CalPanel(QGroupBox):
     # ── Estado ──────────────────────────────────────────────────────────
     def set_state(self, st: CalState):
         self.preview.set_state(st)
-        model = "TAN" if st.model_tan else "LIN"
+        model = st.model_name
         if st.active:
             txt = (f"Calibrando · paso {st.step + 1}/{st.n} · "
                    f"<b>{st.target_name}</b> · "
@@ -194,8 +194,8 @@ class CalPanel(QGroupBox):
         for k in ("fx", "bk", "cx"):
             self._btns[k].setEnabled(st.active)
         self._btns["fx"].setEnabled(st.active and st.stable)
-        if self._model.currentIndex() != int(st.model_tan):
-            self._model.setCurrentIndex(int(st.model_tan))
+        if self._model.currentIndex() != st.model_code:
+            self._model.setCurrentIndex(st.model_code)
         if not self._cpr_dirty:
             for spin, v in ((self._cpr_h, st.cpr_h), (self._cpr_v, st.cpr_v)):
                 if v and spin.value() != v:

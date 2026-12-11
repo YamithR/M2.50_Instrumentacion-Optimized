@@ -265,8 +265,9 @@ class C3DisplayWidget(QWidget):
                 self._scr = SCR_TEST
                 self._send(cal.ACT_MONITOR_ON, cmd=cal.CMD_CAL_ACTION)
             elif rid == "mo":
-                tan = not (self._cal and self._cal.model_tan)
-                self.cal_command.emit(cal.CMD_CAL_MODEL, 1 if tan else 0)
+                code = (self._cal.model_code if self._cal
+                        else (1 if self._tan else 0))
+                self.cal_command.emit(cal.CMD_CAL_MODEL, (code + 1) % 3)
             elif rid == "ex":
                 self._scr = SCR_AMMO
         elif s == SCR_WIZ:
@@ -394,7 +395,7 @@ class C3DisplayWidget(QWidget):
 
         # Estado del enlace / calibración y botón [CAL]
         if self._calibrated:
-            status = "CAL " + ("TAN" if self._tan else "LIN")
+            status = "CAL " + self._model_name()
             col = _TEAL
         else:
             status = "SIN CAL"
@@ -675,8 +676,7 @@ class C3DisplayWidget(QWidget):
                   size=7)
         self._btn(p, QRectF(122, 112, 82, 56), "PROBAR", _CHAR, sub="EN VIVO",
                   size=7)
-        tan = bool(self._cal and self._cal.model_tan)
-        self._btn(p, QRectF(46, 176, 72, 26), "MODO " + ("TAN" if tan else "LIN"),
+        self._btn(p, QRectF(46, 176, 72, 26), "MODO " + self._model_name(),
                   _CHAR, size=7)
         self._btn(p, QRectF(124, 176, 72, 26), "SALIR", None, _MGREY, _LGREY,
                   size=7)
@@ -745,7 +745,7 @@ class C3DisplayWidget(QWidget):
             title = ("RE-CENTRADO" if st.n == 1
                      else "CALIBRADO %d PTS" % st.n)
             self._txt(p, title, QRectF(0, 92, 240, 14), _WHITE, 8)
-            self._txt(p, "MODELO " + ("TAN" if st.model_tan else "LIN"),
+            self._txt(p, "MODELO " + st.model_name,
                       QRectF(0, 110, 240, 14), _LGREY, 7)
             if st.n == 5:
                 self._txt(p, "RESIDUO %.1f %%" % st.residual,
@@ -760,9 +760,14 @@ class C3DisplayWidget(QWidget):
             self._btn(p, QRectF(124, 150, 64, 28), "SALIR", None, _MGREY,
                       _LGREY, size=8)
 
+    def _model_name(self) -> str:
+        """Nombre del modelo: del último estado 0xAC o, sin él, del frame."""
+        if self._cal is not None:
+            return self._cal.model_name
+        return "TAN" if self._tan else "LIN"
+
     def _draw_test(self, p: QPainter):
-        tan = self._cal.model_tan if self._cal else self._tan
-        self._txt(p, "PROBAR  " + ("TAN" if tan else "LIN"),
+        self._txt(p, "PROBAR  " + self._model_name(),
                   QRectF(0, 18, 240, 14), _LGREY, 7)
         st = self._cal
         if st is None:
