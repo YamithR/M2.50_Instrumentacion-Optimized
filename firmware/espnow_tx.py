@@ -2,6 +2,7 @@
 # TX munición: struct.pack(">HHB", balas_max, balas_actuales, flags)  # 5 B
 #   flags bit0 = recarga efectiva reciente (ventana de 1 s) → spinner del C3
 #         bit1 = calibración activa · bit2 = calibrado · bit3 = modelo TAN
+#         bit4 = modelo CIL
 # TX calibración: paquete 0xCA de 15 B (calibration.pack_c3_state).
 # RX comandos táctiles: paquete 0xCB de 4 B (calibration.unpack_c3_cmd).
 # SIEMPRE activo desde el inicio; la munición se envía solo cuando cambia
@@ -45,7 +46,7 @@ def init():
 
 def update(magazine_max, rounds_fired, reload_active=False, extra_flags=0):
     """Envía (balas_max, balas_actuales, flags) si cambió o como keep-alive.
-    extra_flags: bits 1–3 de estado de calibración (cal_ctrl.espnow_flags)."""
+    extra_flags: bits 1–4 de estado de calibración (cal_ctrl.espnow_flags)."""
     global _last_sent, _last_ms
     if _esp is None:
         return

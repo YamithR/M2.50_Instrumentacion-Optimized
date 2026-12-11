@@ -149,7 +149,7 @@ real del hardware sin accionar el arma.
 ```
 0x05  acción de calibración  → arg = ACT_* (1 START_5 · 2 START_3 · 3 START_CENTER
                                 · 4 CONFIRM · 5 BACK · 6 CANCEL · 7 MONITOR_ON · 8 MONITOR_OFF)
-0x06  modelo                 → arg 0 = LIN · 1 = TAN
+0x06  modelo                 → arg 0 = LIN · 1 = TAN · 2 = CIL (pared cilíndrica)
 0x07/0x08  CPR horizontal    → byte alto / byte bajo (se aplica con el bajo)
 0x09/0x0A  CPR vertical      → byte alto / byte bajo (se aplica con el bajo)
 ```
@@ -157,10 +157,13 @@ real del hardware sin accionar el arma.
 Frame de estado device → host **0xAC** (22 bytes, CRC-8 poly 0x07), enviado a 10 Hz:
 `">BBBBBBHHhhhhHBB"` = magic, state, step, n, flags, error, cpr_h, cpr_v,
 u_q, w_q, enc_h, enc_v, residual×100, schema, crc8.
+Bits de `flags` del 0xAC: bit0 estable · bit1 TAN · bit2 calibrado · bit3 activa
+· bit4 monitor · **bit5 CIL**. El modelo completo se lee de aquí.
 
 El frame de datos **0xAA** (14 bytes) sigue con XOR. Sus bits 5–7 de `flags`
-indican calibración activa, modelo TAN y calibrado. El parser del host despacha
-por magic: 0xAA → 14 B, 0xAC → 22 B.
+indican calibración activa, modelo TAN y calibrado. CIL no cabe en esos bits:
+el host lo toma del 0xAC. El parser del host despacha por magic: 0xAA → 14 B,
+0xAC → 22 B.
 
 ### A.6 ESPNow payload — ESP32-S3 ↔ ESP32-C3
 
@@ -169,6 +172,7 @@ por magic: 0xAA → 14 B, 0xAC → 22 B.
 struct.pack(">HHB", balas_max, balas_actuales, flags)
 #   flags bit0 = recarga efectiva reciente (ventana de 1 s) → spinner
 #         bit1 = calibración activa · bit2 = calibrado · bit3 = modelo TAN
+#         bit4 = modelo CIL
 
 # S3 → C3: estado de calibración 0xCA (15 bytes, CRC-8), ~10 Hz mientras
 #          haya captura, resultado reciente o PROBAR

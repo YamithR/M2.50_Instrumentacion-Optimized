@@ -5,6 +5,7 @@
 #   · Munición (5 B): struct.pack(">HHB", balas_max, balas_actuales, flags)
 #       flags bit0 = recarga efectiva reciente (1 s) → animación de recarga
 #             bit1 = calibración activa · bit2 = calibrado · bit3 = modelo TAN
+#             bit4 = modelo CIL
 #   · Estado de calibración 0xCA (15 B, CRC-8) → asistente / PROBAR
 # TX hacia el S3:
 #   · Comando táctil 0xCB (4 B, CRC-8): CMD_CAL_ACTION / CMD_CAL_MODEL

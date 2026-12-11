@@ -125,17 +125,19 @@ def hid_xy(enc_h, enc_v):
 
 # ── Flags y paquetes ───────────────────────────────────────────────────
 def frame_flags():
-    """Bits 5–7 del frame 0xAA: cal_active, modelo TAN, calibrado."""
+    """Bits 5–7 del frame 0xAA: cal_active, modelo TAN, calibrado.
+    CIL no cabe aquí: el modelo completo viaja en 0xAC (F_CIL)."""
     return ((0x20 if _sess.active else 0)
             | (0x40 if _model.model == cal.MODEL_TANGENTIAL else 0)
             | (0x80 if _model.calibrated else 0))
 
 
 def espnow_flags():
-    """Bits 1–3 del paquete de munición al C3."""
+    """Bits 1–4 del paquete de munición al C3: activa, calibrado, TAN, CIL."""
     return ((0x02 if _sess.active else 0)
             | (0x04 if _model.calibrated else 0)
-            | (0x08 if _model.model == cal.MODEL_TANGENTIAL else 0))
+            | (0x08 if _model.model == cal.MODEL_TANGENTIAL else 0)
+            | (0x10 if _model.model == cal.MODEL_CYLINDRICAL else 0))
 
 
 def c3_packet(enc_h, enc_v, now):

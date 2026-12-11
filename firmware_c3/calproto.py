@@ -33,6 +33,12 @@ F_STABLE = 0x01
 F_TAN = 0x02
 F_CALIBRATED = 0x04
 F_ACTIVE = 0x08
+F_CIL = 0x20            # paquete 0xCA (igual que calibration.F_CIL)
+
+MODEL_LIN = 0
+MODEL_TAN = 1
+MODEL_CIL = 2
+MODEL_NAMES = ("LIN", "TAN", "CIL")
 
 EDGE_FRAC = 0.96
 TARGETS = {

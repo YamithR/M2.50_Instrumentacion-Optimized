@@ -39,7 +39,7 @@ ENC_V_CPR       = 2400
 # Calibración manual sin finales de carrera (ver calibration.py)
 # ---------------------------------------------------------------------------
 CAL_FILE              = "calibration.json"
-CAL_DEFAULT_MODEL     = 1        # 0 = LIN · 1 = TAN (proyección angular)
+CAL_DEFAULT_MODEL     = 1        # 0 = LIN · 1 = TAN · 2 = CIL (pared cilíndrica)
 CAL_EDGE_FRAC         = 0.96     # objetivos a ±96 % → cursor visible
 CAL_RESULT_HOLD_MS    = 3000     # tras OK/ERR vuelve a IDLE
 CAL_MONITOR_MS        = 5000     # PROBAR en el C3: stream si se refresca

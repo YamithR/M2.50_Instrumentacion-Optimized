@@ -3,7 +3,7 @@
 # Pantallas:
 #   AMMO  · munición en el estilo elegido; [CAL] abajo (mantener 0,7 s →
 #           menú); zona OCULTA arriba (mantener 3 s → siguiente estilo).
-#   MENU  · 5 PUNTOS · 3 PUNTOS · CENTRO · PROBAR · MODO LIN/TAN · SALIR
+#   MENU  · 5 PUNTOS · 3 PUNTOS · CENTRO · PROBAR · MODO LIN/TAN/CIL · SALIR
 #   WIZ   · asistente guiado: paso n/N, mini-diagrama con el objetivo
 #           parpadeando, cuentas H/V en vivo, "ESTABLE", FIJAR, <, X
 #   RES   · resultado OK / error con su causa
@@ -97,7 +97,7 @@ class UI:
             self._reload_t = time.ticks_ms()
         self.reloading = rl
         self.cur, self.mx = cur, mx
-        self.cal_flags = flags & 0x0E
+        self.cal_flags = flags & 0x1E
         self.have_data = True
         # Calibración lanzada desde daq_app → mostrar el asistente
         if flags & 0x02 and self.scr in (SCR_AMMO, SCR_MENU):
@@ -146,9 +146,11 @@ class UI:
                 self.scr = SCR_TEST
                 self._monitor_t = 0
             elif rid == "mo":
-                tan = not (self.cal_flags & 0x08)
-                self.send(cp.CMD_CAL_MODEL, 1 if tan else 0)
-                self.cal_flags = (self.cal_flags & ~0x08) | (0x08 if tan else 0)
+                nxt = (self._model_code() + 1) % 3       # LIN → TAN → CIL
+                self.send(cp.CMD_CAL_MODEL, nxt)
+                self.cal_flags = ((self.cal_flags & ~0x18)
+                                  | (0x08 if nxt == cp.MODEL_TAN else 0)
+                                  | (0x10 if nxt == cp.MODEL_CIL else 0))
             elif rid == "ex":
                 self.scr = SCR_AMMO
         elif s == SCR_WIZ:
@@ -248,12 +250,19 @@ class UI:
         self.render(now)
 
     # ── Render ──────────────────────────────────────────────────────────
+    def _model_code(self):
+        """Modelo según los bits 3–4 de cal_flags (ESPNow)."""
+        if self.cal_flags & 0x10:
+            return cp.MODEL_CIL
+        if self.cal_flags & 0x08:
+            return cp.MODEL_TAN
+        return cp.MODEL_LIN
+
     def _status(self):
         if not self.link_ok:
             return "SIN ENLACE", dsp.RED
         if self.cal_flags & 0x04:
-            return ("ENLACE  CAL " + ("TAN" if self.cal_flags & 0x08
-                                       else "LIN")), dsp.TEAL
+            return ("ENLACE  CAL " + cp.MODEL_NAMES[self._model_code()]), dsp.TEAL
         return "ENLACE  SIN CAL", dsp.AMBER
 
     def render(self, now):
@@ -291,8 +300,7 @@ class UI:
         d.button(122, 50, 82, 56, "3", dsp.DGREEN, scale=3, sub="PUNTOS")
         d.button(36, 112, 82, 56, "CENTRO", dsp.BLUE, scale=1, sub="1 PUNTO")
         d.button(122, 112, 82, 56, "PROBAR", dsp.CHAR, scale=1, sub="EN VIVO")
-        tan = self.cal_flags & 0x08
-        d.button(46, 176, 72, 26, "MODO " + ("TAN" if tan else "LIN"),
+        d.button(46, 176, 72, 26, "MODO " + cp.MODEL_NAMES[self._model_code()],
                  dsp.CHAR)
         d.button(124, 176, 72, 26, "SALIR", border=dsp.MGREY, tc=dsp.LGREY)
 
@@ -354,8 +362,9 @@ class UI:
             d.text("OK", 44, dsp.TEAL, 5)
             title = "RE-CENTRADO" if c["n"] == 1 else "CALIBRADO %d PTS" % c["n"]
             d.text(title, 98, dsp.WHITE, 1)
-            d.text("MODELO " + ("TAN" if c["flags"] & cp.F_TAN else "LIN"),
-                   118, dsp.LGREY, 1)
+            m = (cp.MODEL_CIL if c["flags"] & cp.F_CIL
+                 else cp.MODEL_TAN if c["flags"] & cp.F_TAN else cp.MODEL_LIN)
+            d.text("MODELO " + cp.MODEL_NAMES[m], 118, dsp.LGREY, 1)
             if c["n"] == 5:
                 d.text("RESIDUO %.1f %%" % c["residual"], 134, dsp.LGREY, 1)
             d.button(74, 160, 92, 28, "LISTO", dsp.BLUE, scale=2)
@@ -371,8 +380,7 @@ class UI:
     def _test(self):
         d = self.d
         c = self.cal
-        tan = self.cal_flags & 0x08
-        d.text("PROBAR  " + ("TAN" if tan else "LIN"), 26, dsp.LGREY, 1)
+        d.text("PROBAR  " + cp.MODEL_NAMES[self._model_code()], 26, dsp.LGREY, 1)
         if c is None:
             d.text("ESPERANDO S3...", 110, dsp.LGREY, 1)
         elif not c["flags"] & cp.F_CALIBRATED:
