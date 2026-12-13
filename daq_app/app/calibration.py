@@ -21,6 +21,11 @@
 #     CIL = pared cilíndrica centrada en el arma: (θH, tanθV). El arco
 #     horizontal es lineal en el ángulo; la vertical sigue la proyección.
 #     Con 5 puntos la homografía degenera en afín (exacta para CIL).
+#   · Elevación del Centro (TAN/CIL, 5 puntos): los encoders dan ángulos
+#     RELATIVOS, pero la proyección depende de la elevación absoluta. Si el
+#     arma no está a la altura del centro de la pantalla, esa elevación se
+#     estima buscando la que mejor explica los 5 puntos (con 3 puntos se
+#     supone 0: el arma nivelada al apuntar al Centro).
 #
 # Protocolo (mismos códigos por USB 0xBB cmd arg y por ESPNow 0xCB):
 #   CMD_CAL_ACTION 0x05  arg = ACT_*
@@ -86,12 +91,30 @@ F_ACTIVE = 0x08
 F_MONITOR = 0x10
 F_CIL = 0x20            # modelo cilíndrico (0xAC y 0xCA)
 
+# Estilo de munición del C3 en los flags de ESPNow (bits 5–6, 0..2).
+# Lo fija la app (CMD_C3_STYLE) y el S3 lo reenvía en el paquete de munición.
+ESP_STYLE_SHIFT = 5
+ESP_STYLE_MASK = 0x60
+
+
+def style_flags(style):
+    """Bits 5–6 de los flags de munición para el estilo dado (0..2)."""
+    return (int(style) % 3) << ESP_STYLE_SHIFT
+
+
+def style_from_flags(flags):
+    """Estilo (0..2) leído de los flags de munición; 3 se trata como 0."""
+    s = (flags & ESP_STYLE_MASK) >> ESP_STYLE_SHIFT
+    return s if s < 3 else 0
+
 # ── Parámetros ───────────────────────────────────────────────────────────
 EDGE_FRAC = 0.96        # objetivos a ±0.96 para que el cursor quede visible
 MIN_HALF = 10           # cuentas mínimas entre el centro y cada esquina
 STABLE_COUNTS = 2       # tolerancia de "arma quieta"
 STABLE_MS = 300         # tiempo quieto para habilitar FIJAR
 ANGLE_LIMIT = 1.3962634  # 80° — evita la singularidad de tan()
+TILT_MAX_DEG = 45       # elevación del Centro buscada: ±45°
+TILT_PRIOR = 0.01       # %/grado: ante la duda, arma nivelada
 HID_MAX = 32767
 SCHEMA = 1
 
@@ -174,12 +197,13 @@ def norm_model(model):
         else MODEL_TANGENTIAL
 
 
-def features(dh, dv, model, cpr_h, cpr_v):
-    """Rasgos a partir de cuentas RELATIVAS al punto Centro."""
+def features(dh, dv, model, cpr_h, cpr_v, tilt=0.0):
+    """Rasgos a partir de cuentas RELATIVAS al punto Centro. `tilt` es la
+    elevación (rad) del arma al apuntar al Centro; LIN la ignora."""
     if model == MODEL_LINEAR:
         return float(dh), float(dv)
     th = clamp(dh * 2.0 * math.pi / cpr_h, -ANGLE_LIMIT, ANGLE_LIMIT)
-    tv = clamp(dv * 2.0 * math.pi / cpr_v, -ANGLE_LIMIT, ANGLE_LIMIT)
+    tv = clamp(dv * 2.0 * math.pi / cpr_v + tilt, -ANGLE_LIMIT, ANGLE_LIMIT)
     if model == MODEL_CYLINDRICAL:
         return th, math.tan(tv)
     return math.tan(th), math.tan(tv) / math.cos(th)
@@ -228,6 +252,7 @@ class CalibrationModel:
         self.offset_h = 0           # traslación del re-centrado
         self.offset_v = 0
         self.residual = 0.0         # % RMS sobre los puntos capturados
+        self.tilt = 0.0             # elevación estimada del Centro (rad)
         self._fit = None
 
     @property
@@ -241,7 +266,8 @@ class CalibrationModel:
     # ── Ajuste ───────────────────────────────────────────────────────────
     def _feat(self, h, v):
         hc, vc = self.points[0]
-        return features(h - hc, v - vc, self.model, self.cpr_h, self.cpr_v)
+        return features(h - hc, v - vc, self.model, self.cpr_h, self.cpr_v,
+                        self.tilt)
 
     def set_points(self, points):
         pts = [(int(p[0]), int(p[1])) for p in points]
@@ -263,6 +289,43 @@ class CalibrationModel:
         if not self.points:
             self._fit = None
             return ERR_NO_CAL
+        old = self.tilt
+        self.tilt = 0.0
+        err = self._solve_fit()
+        if err:
+            self.tilt = old          # el ajuste anterior sigue vigente
+            return err
+        if len(self.points) == 5 and self.model != MODEL_LINEAR:
+            self.tilt = self._find_tilt()
+            return self._solve_fit()
+        return ERR_NONE
+
+    def _tilt_cost(self, tilt):
+        self.tilt = tilt
+        if self._solve_fit():
+            return 1e18
+        p = TILT_PRIOR * math.degrees(tilt)
+        return self.residual * self.residual + p * p
+
+    def _find_tilt(self):
+        """Rejilla de 5° y bisección: la elevación que mejor explica los puntos."""
+        best, best_c = 0.0, self._tilt_cost(0.0)
+        for d in range(-TILT_MAX_DEG, TILT_MAX_DEG + 1, 5):
+            t = math.radians(d)
+            c = self._tilt_cost(t)
+            if c < best_c:
+                best, best_c = t, c
+        step = math.radians(5)
+        for _ in range(7):
+            step *= 0.5
+            mid = best
+            for t in (mid - step, mid + step):
+                c = self._tilt_cost(t)
+                if c < best_c:
+                    best, best_c = t, c
+        return best
+
+    def _solve_fit(self):
         F = [self._feat(h, v) for h, v in self.points]
         e = self.edge
         if len(F) == 3:

@@ -8,10 +8,12 @@ from PySide6.QtWidgets import (
 )
 
 from .connection.protocol import (
-    CalState, Frame, build_cal_action, build_cal_cpr, build_cal_model,
+    CMD_C3_STYLE, CalState, Frame, build_c3_style, build_cal_action,
+    build_cal_cpr, build_cal_model,
     build_encoder_delta, build_sensor_override, build_valve_pulse,
 )
 from . import calibration as cal
+from PySide6.QtCore import QSettings
 from .connection.usb_handler import UsbHandler, scan_ports
 from .simulator.sim_engine import SimEngine
 from .views.c3_display import C3DisplayWindow
@@ -97,6 +99,9 @@ class MainWindow(QMainWindow):
         self._btn_connect.setText("Desconectar")
         self._btn_connect.setEnabled(True)
         self.dashboard.clear()
+        # Sincroniza el estilo guardado en la réplica del C3 con el S3
+        style = int(QSettings("M2.50", "DAQ-C3").value("style", 0)) % 3
+        self._usb.send_command(build_c3_style(style))
 
     def _on_usb_failed(self, reason: str):
         if self._connected:                     # desconexión en caliente
@@ -160,6 +165,8 @@ class MainWindow(QMainWindow):
                 self._usb.send_command(build_cal_action(arg))
             elif cmd == cal.CMD_CAL_MODEL:
                 self._usb.send_command(build_cal_model(arg))
+            elif cmd == CMD_C3_STYLE:
+                self._usb.send_command(build_c3_style(arg))
 
     def _send_cpr(self, axis: str, cpr: int):
         if self._use_sim:

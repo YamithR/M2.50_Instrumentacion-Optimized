@@ -32,6 +32,7 @@ CMD_ENC_H = 0x03
 CMD_ENC_V = 0x04
 CMD_CAL_ACTION = cal.CMD_CAL_ACTION
 CMD_CAL_MODEL = cal.CMD_CAL_MODEL
+CMD_C3_STYLE = 0x0B            # estilo de munición del C3 (firmware/config.py)
 HANDSHAKE = b"\xAA\x55"
 HANDSHAKE_ACK = b"\x55\xAA"
 
@@ -222,6 +223,11 @@ def build_cal_action(act: int) -> bytes:
 def build_cal_model(model: int) -> bytes:
     """Comando 0xBB 0x06 <0 LIN | 1 TAN | 2 CIL>."""
     return bytes([CMD_MAGIC, CMD_CAL_MODEL, int(model) & 0xFF])
+
+
+def build_c3_style(style: int) -> bytes:
+    """Comando 0xBB 0x0B <0..2>: estilo de munición del C3 (el S3 lo reenvía)."""
+    return bytes([CMD_MAGIC, CMD_C3_STYLE, int(style) % 3])
 
 
 def build_cal_cpr(axis: str, cpr: int) -> bytes:

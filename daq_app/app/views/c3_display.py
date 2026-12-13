@@ -21,7 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from .. import calibration as cal
-from ..connection.protocol import CalState, Frame
+from ..connection.protocol import CMD_C3_STYLE, CalState, Frame
 
 # ── Colores (mismos valores que firmware_c3/display.py) ────────────────
 _GREEN = QColor("#2ecc40")
@@ -207,6 +207,8 @@ class C3DisplayWidget(QWidget):
     def _cycle_style(self):
         self._style = (self._style + 1) % 3
         self._settings.setValue("style", self._style)
+        # La réplica no decide sola: el S3 reenvía el estilo al C3 físico
+        self.cal_command.emit(CMD_C3_STYLE, self._style)
         self._toast_show("ESTILO: " + STYLE_NAMES[self._style])
 
     def _toast_show(self, msg: str):
@@ -251,7 +253,7 @@ class C3DisplayWidget(QWidget):
         self._down_id = None
 
     def _tap(self, rid: str):
-        s = self._scr
+        s = self._key()          # distingue RES OK de RES_ERR (REPETIR/SALIR)
         if s == SCR_AMMO and rid == "cal":
             self._toast_show("MANTEN 0.7 s")
         elif s == SCR_MENU:
