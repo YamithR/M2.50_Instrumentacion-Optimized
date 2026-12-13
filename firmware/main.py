@@ -102,21 +102,22 @@ def run():
                 sensors.inject_encoder(0, arg - 128)     # ControlLink (int8)
             elif cmd == config.CMD_ENC_V:
                 sensors.inject_encoder(1, arg - 128)     # ControlLink (int8)
-        # Comandos táctiles del C3 (ESPNow 0xCB)
-        for cmd, arg in espnow_tx.poll_commands():
-            cal_ctrl.handle(cmd, arg, enc_h, enc_v)
+            elif cmd == config.CMD_HOST_BYE:
+                sensors.set_override(0)             # nada forzado sin app
+                transport.disconnect()
         cal_on = cal_ctrl.active()
         sensors.set_cal_lock(cal_on)
 
         # ── Gestión de fases / transporte ──────────────────────────────
-        mode = transport.mode()
-        if mode == transport.MODE_USB:
+        # El handshake se atiende en cualquier fase: la app puede conectarse
+        # aunque la placa lleve horas encendida.
+        if transport.mode() == transport.MODE_NONE:
+            transport.usb_check_handshake()
+        if transport.mode() == transport.MODE_USB:
             base_color = config.LED_BLUE                    # 🔵 fijo
         elif elapsed_s < config.PHASE1_USB_S:
             # FASE 1: escucha USB
             base_color = config.LED_BLUE if blink_on else config.LED_OFF
-            if transport.usb_check_handshake():
-                print("[main] Handshake USB — modo USB binario activo.")
         else:
             # FASE 2: autónomo
             base_color = config.LED_GREEN                   # 🟢 fijo
@@ -141,7 +142,8 @@ def run():
             flash_until = time.ticks_add(loop_start, config.FLASH_RELOAD_MS)
             hid_kbd.send_reload()
 
-        # ── ESPNow → ESP32-C3 (siempre activo) ─────────────────────────
+        # ── ESPNow ↔ ESP32-C3 (siempre activo) ─────────────────────────
+        espnow_tx.poll(loop_start)
         espnow_tx.update(d["magazine"], d["rounds_fired"], sensors.reload_active(),
                          cal_ctrl.espnow_flags())
         pkt = cal_ctrl.c3_packet(d["enc_h"], d["enc_v"], loop_start)
@@ -154,6 +156,9 @@ def run():
             pkt = cal_ctrl.host_packet(d["enc_h"], d["enc_v"], loop_start)
             if pkt is not None:
                 transport.send(pkt)                     # 0xAC (22 B)
+            pkt = espnow_tx.mirror_packet(loop_start)
+            if pkt is not None:
+                transport.send(pkt)                     # 0xAD (40 B)
 
         # ── LED: flash prioritario sobre color base ────────────────────
         if cal_on:

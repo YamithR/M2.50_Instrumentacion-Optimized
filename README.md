@@ -177,8 +177,8 @@ struct.pack(">HHB", balas_max, balas_actuales, flags)
 # S3 → C3: estado de calibración 0xCA (15 bytes, CRC-8), ~10 Hz mientras
 #          haya captura, resultado reciente o PROBAR
 
-# C3 → S3: comando táctil 0xCB (4 bytes): [0xCB, cmd, arg, crc8]
-#          cmd/arg igual que la tabla de calibración (0x05 / 0x06)
+# C3 → S3: sin transmisión. La pantalla no es táctil; todo el control
+#          (calibración, estilo de munición) se hace desde la app de escritorio.
 ```
 
 Filtro de origen: si `S3_MAC` (C3) o `ESPNOW_PEER_MAC` (S3) no es broadcast,
@@ -358,6 +358,36 @@ Script inicia
     └─► Si no hay USB → estado "🔴 Desconectado"
                         → ofrece activar modo Simulador
 ```
+
+---
+
+## App de escritorio (Tauri, `app-rust/`) y enlace S3 ↔ C3
+
+Instalador: `cd app-rust && npm run build` genera el `.msi` en
+`src-tauri/target/release/bundle/msi/`. Pruebas: `npm test`.
+
+**Al actualizar, flashea las dos placas** (incluido `linkproto.py`, idéntico en
+`firmware/` y `firmware_c3/`) e instala el `.msi` nuevo. Con firmware antiguo en
+el S3 la app avisa de que no recibe el estado del C3. Esta sección sustituye a
+lo que A.6 dice sobre el paquete de munición y sobre "C3 → S3: sin transmisión".
+
+| Trama | Sentido | Tamaño | Contenido |
+|---|---|---|---|
+| `0xC5` | S3 → C3 (ESP-NOW) | 8 B | secuencia, cargador, balas, flags, CRC |
+| `0xCA` | S3 → C3 (ESP-NOW) | 15 B | estado de calibración |
+| `0xC3` | C3 → S3 (ESP-NOW) | 35 B | lo que el C3 está mostrando |
+| `0xAD` | S3 → app (USB) | 40 B | espejo del C3: enlace, antigüedad y `0xC3` |
+
+Comando USB nuevo `0x0C` (despedida del host). ESP-NOW usa el canal 1; las
+placas se emparejan solas (broadcast y luego unicast).
+
+La réplica del C3 en la app (`src/c3screen.js`) reproduce `display.py`/`ui.py`
+píxel a píxel a partir del espejo; en modo simulador usa un C3 virtual. Si
+cambias la pantalla del C3, regenera las referencias con
+`python tests/golden/gen_c3_golden.py` y ejecuta `npm test`.
+
+Los paneles se arrastran por la cabecera y se redimensionan por el borde o la
+esquina; "Restablecer" recupera la disposición inicial.
 
 ---
 

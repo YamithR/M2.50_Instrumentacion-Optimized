@@ -29,7 +29,14 @@ _R_OUT = 118        # radio exterior del arco (estilo clásico)
 _R_IN  = 104        # radio interior del arco
 _ROW_Y = 94         # centro vertical de la fila de cartuchos / spinner
 _SLOT_DX = 52       # separación horizontal entre cartuchos
-_ANIM_FRAMES = 8    # duración de la transición de disparo (frames)
+# Las animaciones dependen del TIEMPO, no del número de fotogramas: así se ven
+# igual vaya como vaya el loop, y la app puede reproducirlas exactamente
+# (app-rust/src/c3screen.js es el port de este archivo).
+_ANIM_STEPS = 8     # pasos de la transición de disparo (clásico)
+_ANIM_MS = 400      # duración de esa transición
+_FLASH_MS = 100     # destello de fondo al disparar (clásico)
+_BELT_MS = 250      # casilla blanca del anillo (cinta)
+_DRUM_MS = 450      # giro, destello y rpm (tambor)
 
 STYLE_CLASSIC = 0
 STYLE_BELT = 1
@@ -90,31 +97,40 @@ class Display:
             bl=config.PIN_BL, baud=config.SPI_BAUD,
         )
         self.tft.backlight(True)
-        self._flash_frames = 0
-        self._anim_left = 0          # frames restantes (estilo clásico)
         self._blink = False
-        self._spin_angle = 0
-        self._fire_t = -10000        # ticks del último disparo
-        self._last_t = time.ticks_ms()
-        self._casings = []           # vainas expulsadas [x, y, vx, vy, k]
-        self._shots = 0              # disparos vistos (trazadora cada 5)
+        self._now = 0
+        self._fire_t = time.ticks_add(time.ticks_ms(), -60000)
+        self._casings = []           # vainas expulsadas (t0, vx, vy)
+        self._shots = 0              # disparos vistos
         self._rpm = 0
         self._ring = self._ring_geometry(50)
 
     # ── Eventos ─────────────────────────────────────────────────────────
-    def fire_animation(self):
+    def fire_animation(self, now):
         """Disparo: flash + transición (clásico), avance de cinta, vaina
         y giro del tambor (cinta / tambor)."""
-        now = time.ticks_ms()
         dt = time.ticks_diff(now, self._fire_t)
         self._rpm = 60000 // dt if 0 < dt < 1000 else 0
         self._fire_t = now
-        self._flash_frames = 3
-        self._anim_left = _ANIM_FRAMES
         self._shots += 1
+        self._prune_casings(now)
         if len(self._casings) < 6:
-            self._casings.append([58.0, 156.0, 20.0 + (now % 40),
-                                  -55.0 - (now % 30), 0])
+            self._casings.append((now, 20.0 + (self._shots * 7) % 40,
+                                  -55.0 - (self._shots * 5) % 30))
+
+    @staticmethod
+    def _casing_pos(c, now):
+        t = time.ticks_diff(now, c[0]) / 1000.0
+        return 58.0 + c[1] * t, 156.0 + c[2] * t + 250.0 * t * t
+
+    def _prune_casings(self, now):
+        self._casings = [c for c in self._casings
+                         if self._casing_pos(c, now)[1] < 245]
+
+    def fire_ms(self, now):
+        """Milisegundos desde el último disparo (saturado)."""
+        dt = time.ticks_diff(now, self._fire_t)
+        return dt if 0 <= dt < 65535 else 65535
 
     def show(self):
         self.tft.show()
@@ -240,12 +256,12 @@ class Display:
         x0 = _CX - _SLOT_DX
         self._cartridge(_CX, _ROW_Y, tip, case)
         self._cartridge(_CX + _SLOT_DX, _ROW_Y, tip, case)
-        if self._anim_left <= 0:
+        since = self.fire_ms(self._now)
+        if since >= _ANIM_MS:
             self._cartridge(x0, _ROW_Y, tip, case)
             return
-        k = _ANIM_FRAMES - self._anim_left
-        t = (k + 1) / _ANIM_FRAMES
-        self._anim_left -= 1
+        k = since * _ANIM_STEPS // _ANIM_MS
+        t = (k + 1) / _ANIM_STEPS
         jx = int(x0 - 50 * t)
         jy = int(_ROW_Y - 80 * t * (2.0 - t))
         if t < 0.85:
@@ -256,10 +272,10 @@ class Display:
         else:
             self._cartridge(x0, _ROW_Y, GREY, GREY)
 
-    def _spinner(self, cx, cy):
+    def _spinner(self, cx, cy, angle):
         r = 30
         for k in range(2):
-            self._arrow_arc(cx, cy, r, self._spin_angle + k * 180, 130, WHITE)
+            self._arrow_arc(cx, cy, r, angle + k * 180, 130, WHITE)
 
     def _arrow_arc(self, cx, cy, r, start_deg, span_deg, color):
         tft = self.tft
@@ -279,7 +295,7 @@ class Display:
             tft.line(int(tip_x), int(tip_y), int(bx), int(by), color)
 
     # ── Estilo 0: clásico ───────────────────────────────────────────────
-    def _style_classic(self, current, maximum, reloading):
+    def _style_classic(self, current, maximum, reloading, reload_ms):
         frac = current / maximum
         if current <= 0:
             arc_color = RED if self._blink else BLACK
@@ -287,8 +303,7 @@ class Display:
             arc_color = level_color(frac)
         self._arc(frac if current > 0 else 1.0, arc_color)
         if reloading:
-            self._spin_angle = (self._spin_angle + 20) % 360
-            self._spinner(_CX, _ROW_Y - 2)
+            self._spinner(_CX, _ROW_Y - 2, (reload_ms * 2 // 3) % 360)
         else:
             self._cartridge_row(alive=current > 0)
         self.text("%d / %d" % (current, maximum), 136,
@@ -309,22 +324,15 @@ class Display:
         t.vline(x - 4, y + 16, 17, HILITE)
 
     def _casings_step(self, now):
-        dt = min(50, time.ticks_diff(now, self._last_t)) / 1000.0
         t = self.tft
-        keep = []
+        self._prune_casings(now)
         for c in self._casings:
-            c[3] += 500 * dt
-            c[0] += c[2] * dt
-            c[1] += c[3] * dt
-            c[4] += 1
-            if c[1] < 245:
-                keep.append(c)
-                x, y = int(c[0]), int(c[1])
-                if (c[4] // 2) % 2:
-                    t.fill_rect(x - 9, y - 3, 18, 6, BRASS)
-                else:
-                    t.fill_rect(x - 3, y - 9, 6, 18, BRASS)
-        self._casings = keep
+            fx, fy = self._casing_pos(c, now)
+            x, y = int(fx), int(fy)
+            if (time.ticks_diff(now, c[0]) // 80) % 2:
+                t.fill_rect(x - 9, y - 3, 18, 6, BRASS)
+            else:
+                t.fill_rect(x - 3, y - 9, 6, 18, BRASS)
 
     def _style_belt(self, current, maximum, reloading, reload_p, now):
         tft = self.tft
@@ -436,45 +444,36 @@ class Display:
             self.text("RECARGA S1", 156, RED, 1)
 
     # ── Render de la pantalla de munición ───────────────────────────────
-    def ammo(self, style, current, maximum, reloading=False, reload_p=1.0,
-             status="", status_col=GREY, cal_prog=0.0, style_prog=0.0):
-        tft = self.tft
-        now = time.ticks_ms()
-        self._blink = not self._blink
-        maximum = max(1, maximum)
+    def busy(self, style, now):
+        """True mientras la animación de disparo del estilo sigue en curso."""
+        since = self.fire_ms(now)
+        if style == STYLE_BELT:
+            self._prune_casings(now)
+            return since < _BELT_MS or len(self._casings) > 0
+        return since < (_DRUM_MS if style == STYLE_DRUM else _ANIM_MS)
 
-        if style == STYLE_CLASSIC and self._flash_frames > 0:
+    def ammo(self, style, current, maximum, reloading=False, reload_ms=0,
+             status="", status_col=GREY, now=0, blink=False):
+        tft = self.tft
+        self._now = now
+        self._blink = blink
+        maximum = max(1, maximum)
+        reload_p = min(1.0, reload_ms / 1000) if reloading else 1.0
+
+        if style == STYLE_CLASSIC and self.fire_ms(now) < _FLASH_MS:
             tft.fill(FLASHBG)
         else:
             tft.fill(BLACK)
-        if self._flash_frames > 0:
-            self._flash_frames -= 1
 
         if style == STYLE_BELT:
             self._style_belt(current, maximum, reloading, reload_p, now)
         elif style == STYLE_DRUM:
             self._style_drum(current, maximum, reloading, reload_p, now)
         else:
-            self._style_classic(current, maximum, reloading)
-        self._last_t = now
+            self._style_classic(current, maximum, reloading, reload_ms)
 
-        # Estado del enlace / calibración y botón [CAL]
-        self.text(status, 172, status_col, 1)
-        self.rbox(88, 186, 64, 24, MGREY, False)
-        self.text("CAL", 191, LGREY, 2)
-        if cal_prog > 0:
-            tft.fill_rect(92, 212, int(56 * min(1.0, cal_prog)), 3, TEALD)
-        # Zona oculta superior: solo da señal pasado 1 s de pulsación
-        if style_prog > 0.33:
-            span = 46 * min(1.0, style_prog)
-            a = -90 - span
-            while a <= -90 + span:
-                rad = math.radians(a)
-                tft.pixel(int(_CX + 100 * math.cos(rad)),
-                          int(_CY + 100 * math.sin(rad)), LGREY)
-                tft.pixel(int(_CX + 99 * math.cos(rad)),
-                          int(_CY + 99 * math.sin(rad)), LGREY)
-                a += 1
+        # Estado del enlace / calibración (sin controles: la pantalla no es táctil)
+        self.text(status, 180, status_col, 1)
 
     def splash(self):
         tft = self.tft

@@ -7,6 +7,7 @@
 
 import sys
 import select
+import micropython
 import config
 
 MODE_NONE = "none"
@@ -29,30 +30,51 @@ def init_usb():
 
 
 def _usb_read_available():
-    """Lee todos los bytes disponibles en stdin sin bloquear."""
-    data = b""
-    while _poll and _poll.poll(0):
+    """Lee lo disponible en stdin sin bloquear (acotado por ciclo)."""
+    data = bytearray()
+    while _poll and len(data) < 256 and _poll.poll(0):
         ch = sys.stdin.buffer.read(1)
         if not ch:
             break
         data += ch
-    return data
+    return bytes(data)
+
+
+def _take_handshake():
+    """Si hay un 0xAA 0x55 pendiente, responde 0x55 0xAA y activa el modo USB.
+    Vale en cualquier momento (arranque, autónomo o ya conectado), así la app
+    puede conectar o reconectar sin reiniciar la placa."""
+    global _stdin_buf, _mode
+    idx = _stdin_buf.find(config.HANDSHAKE)
+    if idx < 0:
+        return False
+    _stdin_buf = _stdin_buf[idx + len(config.HANDSHAKE):]
+    # Con el protocolo binario activo, un byte 0x03 (cmd ENC_H o un CPR)
+    # no debe interpretarse como Ctrl-C y detener el firmware.
+    micropython.kbd_intr(-1)
+    sys.stdout.buffer.write(config.HANDSHAKE_ACK)
+    _mode = MODE_USB
+    return True
 
 
 def usb_check_handshake():
-    """Escucha 0xAA 0x55. Si llega, responde 0x55 0xAA y activa modo USB."""
-    global _stdin_buf, _mode
+    """Escucha el handshake mientras no hay host."""
+    global _stdin_buf
     _stdin_buf += _usb_read_available()
-    idx = _stdin_buf.find(config.HANDSHAKE)
-    if idx >= 0:
-        _stdin_buf = _stdin_buf[idx + len(config.HANDSHAKE):]
-        sys.stdout.buffer.write(config.HANDSHAKE_ACK)
-        _mode = MODE_USB
+    if _take_handshake():
         return True
     # Evitar crecimiento sin límite
     if len(_stdin_buf) > 64:
         _stdin_buf = _stdin_buf[-2:]
     return False
+
+
+def disconnect():
+    """La app cerró la conexión: volver a autónomo y restaurar Ctrl-C."""
+    global _mode, _stdin_buf
+    _mode = MODE_NONE
+    _stdin_buf = b""
+    micropython.kbd_intr(3)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -76,7 +98,8 @@ def _parse_cmds(buf):
     while True:
         idx = buf.find(bytes([config.CMD_MAGIC]))
         if idx < 0:
-            return b""
+            # Conservar un posible primer byte de handshake partido
+            return b"\xaa" if buf.endswith(b"\xaa") else b""
         buf = buf[idx:]
         if len(buf) < 3:
             return buf
@@ -89,6 +112,7 @@ def poll_commands():
     global _stdin_buf, _rx_cmds
     if _mode == MODE_USB:
         _stdin_buf += _usb_read_available()
+        _take_handshake()                     # reconexión de la app
         _stdin_buf = _parse_cmds(_stdin_buf)
     cmds, _rx_cmds = _rx_cmds, []
     return cmds

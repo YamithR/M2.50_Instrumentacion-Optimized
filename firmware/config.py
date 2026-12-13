@@ -39,6 +39,7 @@ ENC_V_CPR       = 2400
 # Calibración manual sin finales de carrera (ver calibration.py)
 # ---------------------------------------------------------------------------
 CAL_FILE              = "calibration.json"
+C3_STYLE_FILE         = "c3_style.txt"   # estilo de munición del C3 (lo fija la app)
 CAL_DEFAULT_MODEL     = 1        # 0 = LIN · 1 = TAN · 2 = CIL (pared cilíndrica)
 CAL_EDGE_FRAC         = 0.96     # objetivos a ±96 % → cursor visible
 CAL_RESULT_HOLD_MS    = 3000     # tras OK/ERR vuelve a IDLE
@@ -72,11 +73,13 @@ CMD_SET_SENSORS = 0x02    # cmd: ControlLink — forzar sensores (bit3=on, bits0
 CMD_ENC_H       = 0x03    # cmd: ControlLink — delta encoder horizontal (int8 con signo)
 CMD_ENC_V       = 0x04    # cmd: ControlLink — delta encoder vertical (int8 con signo)
 CMD_CAL_ACTION  = 0x05    # cmd: calibración — arg = ACT_* (calibration.py)
-CMD_CAL_MODEL   = 0x06    # cmd: calibración — arg 0 LIN · 1 TAN
+CMD_CAL_MODEL   = 0x06    # cmd: calibración — arg 0 LIN · 1 TAN · 2 CIL
 CMD_CAL_CPR_H_HI = 0x07   # cmd: CPR H byte alto (se aplica con el LO)
 CMD_CAL_CPR_H_LO = 0x08
 CMD_CAL_CPR_V_HI = 0x09
 CMD_CAL_CPR_V_LO = 0x0A
+CMD_C3_STYLE    = 0x0B    # cmd: estilo de munición del C3 — arg 0..2 (se reenvía por ESPNow)
+CMD_HOST_BYE    = 0x0C    # cmd: la app se desconecta → salir del modo USB
 FRAME_CAL_MAGIC = 0xAC    # frame de estado de calibración device → host (22 B)
 HANDSHAKE       = b"\xAA\x55"   # handshake que envía el script por USB
 HANDSHAKE_ACK   = b"\x55\xAA"   # respuesta del ESP32-S3
@@ -90,9 +93,11 @@ PHASE1_USB_S    = 10      # 0–10 s escucha USB UART; luego autónomo
 # ESPNow — hacia ESP32-C3 (pantalla GC9A01)
 # ---------------------------------------------------------------------------
 ESPNOW_PEER_MAC = b"\xff\xff\xff\xff\xff\xff"   # broadcast; fijar MAC del C3 si se conoce
-ESPNOW_HZ       = 10      # frecuencia máxima de envío al C3
+ESPNOW_HZ       = 20      # máximo de envíos de munición por segundo
+ESPNOW_CHANNEL  = 1       # canal WiFi: el MISMO en firmware_c3/config.py
+ESPNOW_KEEPALIVE_MS = 500 # reenvío de munición aunque no cambie
 ESPNOW_CAL_MAGIC    = 0xCA   # S3 → C3: estado de calibración (15 B)
-ESPNOW_C3_CMD_MAGIC = 0xCB   # C3 → S3: comando táctil (4 B)
+C3_TIMEOUT_MS       = 2000   # sin estado del C3 → se considera desconectado
 
 # ---------------------------------------------------------------------------
 # LED RGB — colores (R, G, B) con brillo moderado

@@ -1,0 +1,15 @@
+{
+  "name": "m250-daq",
+  "version": "2.3.0",
+  "private": true,
+  "description": "M2.50 DAQ (Tauri 2)",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build --bundles msi",
+    "test": "node --test tests/ && cargo test --manifest-path src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

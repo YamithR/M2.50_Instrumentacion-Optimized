@@ -170,6 +170,7 @@ class Protocol(unittest.TestCase):
     def test_c3_constants_match_firmware(self):
         self.assertEqual(cp.F_TAN, cal.F_TAN)
         self.assertEqual(cp.F_CIL, cal.F_CIL)
+        self.assertEqual(cp.F_MONITOR, cal.F_MONITOR)
         self.assertEqual(cp.F_STABLE, cal.F_STABLE)
         self.assertEqual(cp.F_CALIBRATED, cal.F_CALIBRATED)
         self.assertEqual(cp.MODEL_NAMES, cal.MODEL_NAMES)
@@ -191,12 +192,58 @@ class Protocol(unittest.TestCase):
         self.assertTrue(d["flags"] & cal.F_CIL)
         self.assertTrue(d["flags"] & cal.F_CALIBRATED)
 
+    def test_style_bits_do_not_touch_model_bits(self):
+        for style in range(3):
+            f = cal.style_flags(style)
+            self.assertEqual(f & 0x1F, 0, "estilo invade bits 0–4")
+            self.assertEqual(cal.style_from_flags(f), style)
+
+    def test_style_round_trip_and_clamp(self):
+        self.assertEqual(cal.style_flags(0), 0x00)
+        self.assertEqual(cal.style_flags(1), 0x20)
+        self.assertEqual(cal.style_flags(2), 0x40)
+        self.assertEqual(cal.style_from_flags(0x60), 0)   # 3 inválido → 0
+
+    def test_c3_style_decoder_matches_firmware(self):
+        for flags in range(256):
+            self.assertEqual(cp.style_from_flags(flags),
+                             cal.style_from_flags(flags), hex(flags))
+
     def test_mirror_is_byte_identical(self):
         a = os.path.join(ROOT, "firmware", "calibration.py")
         b = os.path.join(ROOT, "daq_app", "app", "calibration.py")
         with open(a, "rb") as fa, open(b, "rb") as fb:
             self.assertEqual(fa.read(), fb.read())
 
+
+
+class CenterElevation(unittest.TestCase):
+    """Pantalla cuyo centro no está a la altura del arma (geometría propia)."""
+
+    def _counts(self, cpr, up_deg, u, w, model):
+        d, half_w, half_h = 2.0, 1.0, 0.56
+        x, y = u * half_w, w * half_h - d * math.tan(math.radians(up_deg))
+        if model == cal.MODEL_CYLINDRICAL:
+            th = u * math.atan(half_w / d)
+            tv = math.atan2(y, d)
+        else:
+            th = math.atan2(x, d)
+            tv = math.atan2(y, math.hypot(x, d))
+        k = cpr / (2 * math.pi)
+        return round(th * k), round(tv * k)
+
+    def test_five_points_recover_elevation(self):
+        for model in (cal.MODEL_TANGENTIAL, cal.MODEL_CYLINDRICAL):
+            for up in (-20, -10, 0, 10, 20):
+                m = cal.CalibrationModel(2400, 2400, model)
+                pts = [self._counts(2400, up, tu * m.edge, tw * m.edge, model)
+                       for tu, tw in cal.TARGETS[5]]
+                self.assertEqual(m.set_points(pts), 0)
+                for u in (-0.8, -0.3, 0.0, 0.5, 0.9):
+                    for w in (-0.8, 0.0, 0.7):
+                        g = m.map_to_norm(*self._counts(2400, up, u, w, model))
+                        self.assertLess(math.hypot(g[0] - u, g[1] - w), 0.02,
+                                        "model %d up %d" % (model, up))
 
 if __name__ == "__main__":
     unittest.main()

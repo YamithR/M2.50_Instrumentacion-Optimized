@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>M2.50 DAQ</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="assets/logo.svg" alt="" class="logo" />
+      <div>
+        <div class="brand-title">M2.50 DAQ</div>
+        <div class="brand-sub">Control · calibración · pantalla C3</div>
+      </div>
+    </div>
+
+    <div class="conn">
+      <span id="linkPill" class="pill pill-off">Desconectado</span>
+      <select id="portSel" title="Puerto serie"></select>
+      <button id="btnRefresh" class="btn ghost" title="Buscar puertos">↻</button>
+      <button id="btnUsb" class="btn primary">Conectar USB</button>
+      <button id="btnSim" class="btn">Simulador</button>
+      <button id="btnLayout" class="btn ghost" title="Restablecer disposición de paneles">Restablecer</button>
+      <button id="btnAbout" class="btn ghost" title="Acerca de">Acerca de</button>
+    </div>
+  </header>
+
+  <main class="dash" id="dash">
+    <!-- Cada panel: data-id único; layout.js lo coloca y redimensiona. -->
+
+    <section class="panel" data-id="sensors">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Sensores</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <div class="badges">
+          <span class="badge" id="bS1">S1 recarga</span>
+          <span class="badge" id="bS2">S2</span>
+          <span class="badge" id="bS3">S3 disparo</span>
+          <span class="badge" id="bValve">Válvula</span>
+          <span class="badge" id="bBlock">Cargador</span>
+        </div>
+        <div class="row wrap">
+          <label class="muted" title="Se activa solo mientras mantienes el botón">Forzar en el S3</label>
+          <button class="btn" data-force="s1">S1</button>
+          <button class="btn" data-force="s2">S2</button>
+          <button class="btn" data-force="s3">S3</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" data-id="ammo">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Munición</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <div class="ammo-num"><span id="ammoLeft">—</span><small>/ <span id="ammoMax">—</span></small></div>
+        <div class="bar"><div id="ammoBar"></div></div>
+        <div class="muted" id="ammoInfo">Sin datos</div>
+      </div>
+    </section>
+
+    <section class="panel" data-id="encoders">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Encoders</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <div class="enc">
+          <div><span class="lbl">H</span><span id="encH" class="mono">—</span><small id="degH" class="muted mono"></small></div>
+          <div><span class="lbl">V</span><span id="encV" class="mono">—</span><small id="degV" class="muted mono"></small></div>
+        </div>
+        <div class="row between"><span class="muted" id="calLine">Sin calibrar</span><span class="muted mono" id="linkRate"></span></div>
+      </div>
+    </section>
+
+    <section class="panel" data-id="chart">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Encoders en vivo (últimos 12 s)</h3>
+        <div class="panel-tools">
+          <span class="legend">
+            <span class="dot" style="background:#38bdf8"></span>H
+            <span class="dot" style="background:#2dd4bf"></span>V
+            <span class="dot" style="background:#f59e0b"></span>Disparo
+          </span>
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <canvas id="chart"></canvas>
+      </div>
+    </section>
+
+    <section class="panel" data-id="shot">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Disparo manual</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <div class="row">
+          <label class="muted">Duración</label>
+          <input id="pulseMs" type="range" min="10" max="500" step="10" value="50" />
+          <span class="mono" id="pulseMsLbl">50 ms</span>
+        </div>
+        <div class="row"><button id="btnPulse" class="btn primary">Disparar</button></div>
+      </div>
+    </section>
+
+    <section class="panel" data-id="model">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Modelo y CPR</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <div class="row">
+          <label class="muted">Modelo</label>
+          <select id="modelSel">
+            <option value="0">Lineal (LIN)</option>
+            <option value="1" selected>Tangencial (TAN)</option>
+            <option value="2">Cilíndrica (CIL)</option>
+          </select>
+        </div>
+        <div class="row wrap">
+          <label class="muted">CPR H</label>
+          <input id="cprH" type="number" min="1" max="65535" value="2400" />
+          <label class="muted">CPR V</label>
+          <input id="cprV" type="number" min="1" max="65535" value="2400" />
+          <button id="btnCpr" class="btn">Aplicar CPR</button>
+        </div>
+        <p class="hint">El CPR se mide con una vuelta manual completa de 360°.</p>
+      </div>
+    </section>
+
+    <section class="panel" data-id="wizard">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Asistente de calibración</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <div class="row wrap">
+          <button class="btn primary" data-cal="1">5 puntos</button>
+          <button class="btn" data-cal="2">3 puntos</button>
+          <button class="btn" data-cal="3">Centro</button>
+        </div>
+        <div class="row wrap">
+          <button class="btn ok" data-cal="4">Fijar punto</button>
+          <button class="btn" data-cal="5">Atrás</button>
+          <button class="btn danger" data-cal="6">Cancelar</button>
+          <button class="btn" id="btnProbe">Probar cursor</button>
+        </div>
+        <div class="kv">
+          <div><span class="lbl">Fase</span><span id="wzState">—</span></div>
+          <div><span class="lbl">Objetivo</span><span id="wzTarget">—</span></div>
+          <div><span class="lbl">Cuentas H / V</span><span id="wzCounts" class="mono">—</span></div>
+          <div><span class="lbl">Arma</span><span id="wzStable">—</span></div>
+          <div><span class="lbl">Residuo</span><span id="wzResidual" class="mono">—</span></div>
+          <div><span class="lbl">Error</span><span id="wzError">—</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" data-id="map">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Mapa de pantalla</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <canvas id="mapCanvas" title="Arrastra para girar · rueda para acercar · doble clic para restablecer"></canvas>
+        <div class="map-tools">
+          <button class="btn" id="btnMapGun">Desde el arma</button>
+          <button class="btn" id="btnMapReset">Vista inicial</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" data-id="c3">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Pantalla del C3</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body c3-body">
+        <div class="c3-stage">
+          <canvas id="c3Canvas" width="240" height="240"></canvas>
+          <div class="c3-warn" id="c3Warn"></div>
+        </div>
+        <div class="muted c3-note" id="c3Note"></div>
+        <div class="styles">
+          <button class="style-btn" data-style="0">Clásico</button>
+          <button class="style-btn" data-style="1">Cinta</button>
+          <button class="style-btn" data-style="2">Tambor</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" data-id="sim">
+      <header class="panel-head">
+        <span class="grip" title="Arrastra para mover">⋮⋮</span>
+        <h3>Simulador</h3>
+        <div class="panel-tools">
+          <button class="tool" data-ui="fold" title="Plegar / desplegar">▾</button>
+        </div>
+      </header>
+      <div class="panel-body">
+        <p class="hint" id="simNotice">Activa el simulador para usar estos controles sin hardware.</p>
+        <div class="grid-2 inner">
+          <div>
+            <div class="row wrap">
+              <button class="btn" id="simS1">S1 (recarga)</button>
+              <button class="btn" id="simS2">S2</button>
+              <button class="btn" id="simS3">S3 (disparo)</button>
+              <button class="btn" id="simReload">Recargar</button>
+            </div>
+            <div class="row">
+              <label class="muted">Ráfaga</label>
+              <button class="btn" id="simBurst">Desactivada</button>
+              <label class="muted">RPM</label>
+              <input id="simRpm" type="number" min="10" max="1200" value="300" />
+            </div>
+          </div>
+          <div>
+            <div class="row wrap">
+              <label class="muted">Cargador</label>
+              <input id="simMag" type="number" min="1" max="255" value="50" />
+              <label class="muted">Balas actuales</label>
+              <input id="simCur" type="number" min="0" max="255" value="50" />
+              <button class="btn" id="simApply">Aplicar</button>
+            </div>
+            <div class="row wrap">
+              <button class="btn" data-enc="h" data-d="-500">H −500</button>
+              <button class="btn" data-enc="h" data-d="500">H +500</button>
+              <button class="btn" data-enc="v" data-d="-500">V −500</button>
+              <button class="btn" data-enc="v" data-d="500">V +500</button>
+              <button class="btn ghost" id="simCenter">Encoders a 0</button>
+            </div>
+            <div class="row">
+              <label class="muted" for="simPosH">H</label>
+              <input id="simPosH" class="grow" type="range" min="-4800" max="4800" step="10" value="0" />
+            </div>
+            <div class="row">
+              <label class="muted" for="simPosV">V</label>
+              <input id="simPosV" class="grow" type="range" min="-4800" max="4800" step="10" value="0" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <!-- ═══════════════ ACERCA DE ═══════════════ -->
+  <dialog id="aboutDlg" class="about">
+    <img src="assets/banner.svg" alt="M2.50 DAQ" class="about-banner" />
+    <div class="about-body">
+      <h2>M2.50 DAQ</h2>
+      <p class="muted">Versión <span id="aboutVersion">—</span></p>
+      <p>
+        Aplicación de control, calibración manual sin finales de carrera y
+        monitorización del torreta M2.50 (ESP32-S3 y pantalla C3).
+      </p>
+      <p class="muted">Desarrollado por <strong>Yamith Romero</strong></p>
+      <div class="row wrap">
+        <button class="btn" id="btnGithub">GitHub · YamithR</button>
+        <button class="btn primary" id="btnPortfolio">Portafolio</button>
+      </div>
+      <div class="row end">
+        <button class="btn ghost" id="btnAboutClose">Cerrar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="offerDlg">
+    <p id="offerText">No se pudo conectar con el ESP32-S3.</p>
+    <div class="row">
+      <button class="btn primary" id="btnOfferSim">Usar el simulador</button>
+      <button class="btn" id="btnOfferClose">Cerrar</button>
+    </div>
+  </dialog>
+
+  <script src="c3font.js"></script>
+  <script src="c3screen.js"></script>
+  <script src="layout.js"></script>
+  <script src="map3d.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

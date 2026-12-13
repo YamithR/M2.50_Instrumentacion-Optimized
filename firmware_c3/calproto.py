@@ -1,6 +1,6 @@
 # calproto.py — Subconjunto del protocolo de calibración para el ESP32-C3.
-# Debe mantenerse compatible con firmware/calibration.py (lo verifica
-# tests/test_calibration.py). Solo lo necesario para ahorrar RAM en el C3.
+# Solo recepción (la pantalla no es táctil). Debe mantenerse compatible con
+# firmware/calibration.py: lo verifica tests/test_calibration.py.
 
 import struct
 
@@ -13,27 +13,24 @@ ERR_UNSTABLE = 5
 ERR_TEXT = ("OK", "RECORRIDO CORTO", "ESQUINAS MAL", "SINGULAR",
             "SIN CALIBRAR", "ARMA EN MOVIMIENTO")
 
-ACT_START_5 = 1
-ACT_START_3 = 2
-ACT_START_CENTER = 3
-ACT_CONFIRM = 4
-ACT_BACK = 5
-ACT_CANCEL = 6
-ACT_MONITOR_ON = 7
-ACT_MONITOR_OFF = 8
-
-CMD_CAL_ACTION = 0x05
-CMD_CAL_MODEL = 0x06
-
 C3_CAL_MAGIC = 0xCA
-C3_CMD_MAGIC = 0xCB
 C3_CAL_SIZE = 15
 
 F_STABLE = 0x01
 F_TAN = 0x02
 F_CALIBRATED = 0x04
 F_ACTIVE = 0x08
+F_MONITOR = 0x10        # PROBAR: el S3 pide mostrar el cursor (igual que calibration.F_MONITOR)
 F_CIL = 0x20            # paquete 0xCA (igual que calibration.F_CIL)
+
+ESP_STYLE_SHIFT = 5     # bits 5–6 de los flags de munición (igual que calibration)
+
+
+def style_from_flags(flags):
+    """Estilo de munición (0..2) de los flags ESPNow; 3 se trata como 0."""
+    s = (flags >> ESP_STYLE_SHIFT) & 0x03
+    return s if s < 3 else 0
+
 
 MODEL_LIN = 0
 MODEL_TAN = 1
@@ -52,23 +49,22 @@ TARGET_NAMES = {
     1: ("CENTRO",),
 }
 
+def _crc_byte(v):
+    crc = v
+    for _ in range(8):
+        crc = ((crc << 1) ^ 0x07) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+    return crc
+
+
+# Tabla CRC-8 (poli 0x07) precalculada: 1 búsqueda por byte en vez de 8 bucles.
+_CRC_TABLE = tuple(_crc_byte(i) for i in range(256))
+
 
 def crc8(data):
     crc = 0
     for b in data:
-        crc ^= b
-        for _ in range(8):
-            if crc & 0x80:
-                crc = ((crc << 1) ^ 0x07) & 0xFF
-            else:
-                crc = (crc << 1) & 0xFF
+        crc = _CRC_TABLE[crc ^ b]
     return crc
-
-
-def pack_cmd(cmd, arg):
-    b = bytearray((C3_CMD_MAGIC, cmd & 0xFF, arg & 0xFF, 0))
-    b[3] = crc8(b[:3])
-    return bytes(b)
 
 
 def unpack_state(buf):

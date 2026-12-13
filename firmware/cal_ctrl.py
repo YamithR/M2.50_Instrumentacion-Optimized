@@ -19,15 +19,35 @@ _stab = None
 _last_tick = 0
 _state_key = None          # (state, step, error) para detectar cambios
 _state_t = 0               # ticks_ms del último cambio de estado
+_notify_t = 0              # ticks_ms del último cambio a comunicar (incluye PROBAR)
+_mon_prev = False
 _monitor_until = 0
+_c3_style = 0              # estilo de munición del C3 (fijado por la app)
 _last_c3 = 0
 _last_host = 0
 _cpr_hi = {config.CMD_CAL_CPR_H_HI: 0, config.CMD_CAL_CPR_V_HI: 0}
 _prev_s3 = False
 
 
+def _load_c3_style():
+    try:
+        with open(config.C3_STYLE_FILE) as f:
+            return int(f.read().strip()) % 3
+    except (OSError, ValueError):
+        return 0
+
+
+def _save_c3_style():
+    try:
+        with open(config.C3_STYLE_FILE, "w") as f:
+            f.write(str(_c3_style))
+    except OSError as e:
+        print("[cal] No se pudo guardar el estilo:", e)
+
+
 def init():
-    global _model, _sess, _stab, _last_tick, _state_t
+    global _model, _sess, _stab, _last_tick, _state_t, _c3_style, _notify_t
+    _c3_style = _load_c3_style()          # el S3 es la fuente de verdad del estilo
     _model = cal.CalibrationModel(config.ENC_H_CPR, config.ENC_V_CPR,
                                   config.CAL_DEFAULT_MODEL,
                                   config.CAL_EDGE_FRAC)
@@ -38,7 +58,7 @@ def init():
         print("[cal] Sin calibración guardada: mapeo HID legado.")
     _sess = cal.CalSession(_model)
     _stab = cal.Stability()
-    _last_tick = _state_t = time.ticks_ms()
+    _last_tick = _state_t = _notify_t = time.ticks_ms()
 
 
 def _save():
@@ -59,7 +79,7 @@ def _monitor(now):
 # ── Comandos (USB y ESPNow comparten códigos) ───────────────────────────
 def handle(cmd, arg, enc_h, enc_v):
     """Procesa un comando de calibración. Retorna True si era uno."""
-    global _monitor_until
+    global _monitor_until, _c3_style
     if cmd == config.CMD_CAL_ACTION:
         if arg == cal.ACT_MONITOR_ON:
             _monitor_until = time.ticks_add(time.ticks_ms(),
@@ -74,6 +94,12 @@ def handle(cmd, arg, enc_h, enc_v):
     if cmd == config.CMD_CAL_MODEL:
         _model.set_model(arg)
         _save()
+        return True
+    if cmd == config.CMD_C3_STYLE:
+        new = arg % 3
+        if new != _c3_style:
+            _c3_style = new
+            _save_c3_style()
         return True
     if cmd in _cpr_hi:
         _cpr_hi[cmd] = arg
@@ -96,7 +122,7 @@ def handle(cmd, arg, enc_h, enc_v):
 # ── Tick 50 Hz ─────────────────────────────────────────────────────────
 def tick(enc_h, enc_v, s3, now):
     """Estabilidad, confirmación opcional por S3 y fin del resultado."""
-    global _last_tick, _state_key, _state_t, _prev_s3
+    global _last_tick, _state_key, _state_t, _prev_s3, _notify_t, _mon_prev
     _stab.update(enc_h, enc_v, time.ticks_diff(now, _last_tick))
     _last_tick = now
 
@@ -105,10 +131,14 @@ def tick(enc_h, enc_v, s3, now):
         handle(config.CMD_CAL_ACTION, cal.ACT_CONFIRM, enc_h, enc_v)
     _prev_s3 = s3
 
+    mon = _monitor(now)
+    if mon != _mon_prev:
+        _mon_prev = mon
+        _notify_t = now
     key = (_sess.state, _sess.step, _sess.error)
     if key != _state_key:
         _state_key = key
-        _state_t = now
+        _state_t = _notify_t = now
     elif (_sess.state in (cal.ST_OK, cal.ST_ERR)
           and time.ticks_diff(now, _state_t) > config.CAL_RESULT_HOLD_MS):
         _sess.cancel()                       # vuelve a IDLE
@@ -133,23 +163,26 @@ def frame_flags():
 
 
 def espnow_flags():
-    """Bits 1–4 del paquete de munición al C3: activa, calibrado, TAN, CIL."""
+    """Bits 1–6 del paquete de munición al C3: activa, calibrado, TAN, CIL
+    y estilo de munición (bits 5–6)."""
     return ((0x02 if _sess.active else 0)
             | (0x04 if _model.calibrated else 0)
             | (0x08 if _model.model == cal.MODEL_TANGENTIAL else 0)
-            | (0x10 if _model.model == cal.MODEL_CYLINDRICAL else 0))
+            | (0x10 if _model.model == cal.MODEL_CYLINDRICAL else 0)
+            | cal.style_flags(_c3_style))
 
 
 def c3_packet(enc_h, enc_v, now):
     """Paquete 0xCA para el C3 a 10 Hz mientras haya algo que mostrar
-    (captura, resultado reciente o PROBAR) e inmediato si cambia el estado."""
+    (captura, resultado reciente o PROBAR) e inmediato si cambia algo. Tras
+    un cambio (incluido el fin de PROBAR) se insiste 500 ms."""
     global _last_c3
     busy = (_sess.state != cal.ST_IDLE or _monitor(now)
-            or time.ticks_diff(now, _state_t) < 500)
+            or time.ticks_diff(now, _notify_t) < 500)
     if not busy:
         return None
     if (time.ticks_diff(now, _last_c3) < config.CAL_STATE_PERIOD_MS
-            and _state_t != now):
+            and _notify_t != now):
         return None
     _last_c3 = now
     return cal.pack_c3_state(_sess, enc_h, enc_v, _stab.stable, _monitor(now))
@@ -159,7 +192,7 @@ def host_packet(enc_h, enc_v, now):
     """Frame 0xAC para daq_app a 10 Hz (siempre, en modo USB)."""
     global _last_host
     if (time.ticks_diff(now, _last_host) < config.CAL_STATE_PERIOD_MS
-            and _state_t != now):
+            and _notify_t != now):
         return None
     _last_host = now
     return cal.pack_host_state(_sess, enc_h, enc_v, _stab.stable,

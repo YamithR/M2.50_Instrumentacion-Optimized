@@ -53,6 +53,10 @@ _ovr_enabled = False
 _ovr_s1 = False
 _ovr_s2 = False
 _ovr_s3 = False
+_ovr_until = 0
+# Sin refresco de la app (colgada, cable suelto) el forzado caduca solo:
+# S3 forzado significa válvula abierta.
+OVERRIDE_HOLD_MS = 1000
 
 # Bloqueo durante la calibración: válvula cerrada y sin contar disparos
 _cal_lock = False
@@ -151,7 +155,8 @@ def inject_encoder(axis, delta):
 def set_override(arg):
     """ControlLink (cmd 0xBB 0x02): bit3 = habilitado; bits0-2 = S1/S2/S3.
     Los valores forzados se combinan con OR sobre los sensores físicos."""
-    global _ovr_enabled, _ovr_s1, _ovr_s2, _ovr_s3
+    global _ovr_enabled, _ovr_s1, _ovr_s2, _ovr_s3, _ovr_until
+    _ovr_until = time.ticks_add(time.ticks_ms(), OVERRIDE_HOLD_MS)
     _ovr_enabled = bool(arg & 0x08)
     _ovr_s1 = bool(arg & 0x01)
     _ovr_s2 = bool(arg & 0x02)
@@ -258,6 +263,8 @@ def read():
     s3 = not _pin_s3.value()
 
     # ControlLink: la UI puede forzar sensores (OR con la lectura física)
+    if _ovr_enabled and time.ticks_diff(_ovr_until, time.ticks_ms()) <= 0:
+        set_override(0)
     if _ovr_enabled:
         s1 = s1 or _ovr_s1
         s2 = s2 or _ovr_s2
