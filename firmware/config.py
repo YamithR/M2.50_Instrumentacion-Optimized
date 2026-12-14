@@ -104,7 +104,7 @@ C3_TIMEOUT_MS       = 2000   # sin estado del C3 → se considera desconectado
 # Bluetooth LE — enlace alternativo con la app (ver ble_link.py)
 # ---------------------------------------------------------------------------
 BLE_ENABLED     = True
-BLE_NAME        = "M2.50-Control"      # nombre del periférico Bluetooth LE
+BLE_NAME        = "M250-S3"      # nombre del periférico Bluetooth LE
 BLE_PIN         = 142314      # PIN de 6 dígitos para emparejar en Windows. ¡Cámbialo!
 BLE_KEYS_FILE   = "ble_keys.json"   # claves de emparejamiento guardadas
 USB_IDLE_MS     = 3000        # app USB sin latido → el BLE vuelve a anunciarse
