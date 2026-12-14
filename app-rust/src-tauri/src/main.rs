@@ -2,6 +2,7 @@
 // En release no abre consola de Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ble;
 mod calibration;
 #[cfg(test)]
 mod golden;
@@ -24,6 +25,7 @@ fn main() {
             commands::set_c3_style,
             commands::get_c3_style,
             commands::connect_usb,
+            commands::connect_ble,
             commands::disconnect,
             commands::start_sim,
             commands::stop_sim,

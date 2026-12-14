@@ -12,6 +12,7 @@ import config
 import sensors
 import transport
 import espnow_tx
+import ble_link
 import hid_mouse
 import hid_kbd
 import cal_ctrl
@@ -75,6 +76,7 @@ def run():
     hid_mouse.init()                        # HID mouse + teclado (compuesto)
     hid_mouse.set_mapper(cal_ctrl.hid_xy)
     espnow_tx.init()                        # ESPNow: siempre activo
+    ble_link.init()                         # Bluetooth LE: se anuncia sin app USB
     transport.init_usb()
 
     t0 = time.ticks_ms()
@@ -105,6 +107,10 @@ def run():
             elif cmd == config.CMD_HOST_BYE:
                 sensors.set_override(0)             # nada forzado sin app
                 transport.disconnect()
+        ble_link.tick(loop_start)                   # corta conexiones sin PIN
+        if transport.link_lost():                   # BLE cortado sin despedida
+            sensors.set_override(0)
+            transport.disconnect()
         cal_on = cal_ctrl.active()
         sensors.set_cal_lock(cal_on)
 
@@ -112,9 +118,11 @@ def run():
         # El handshake se atiende en cualquier fase: la app puede conectarse
         # aunque la placa lleve horas encendida.
         if transport.mode() == transport.MODE_NONE:
-            transport.usb_check_handshake()
+            transport.check_handshake()             # USB o Bluetooth
         if transport.mode() == transport.MODE_USB:
             base_color = config.LED_BLUE                    # 🔵 fijo
+        elif transport.mode() == transport.MODE_BLE:
+            base_color = config.LED_PURPLE                  # 🟣 Bluetooth
         elif elapsed_s < config.PHASE1_USB_S:
             # FASE 1: escucha USB
             base_color = config.LED_BLUE if blink_on else config.LED_OFF
@@ -159,6 +167,7 @@ def run():
             pkt = espnow_tx.mirror_packet(loop_start)
             if pkt is not None:
                 transport.send(pkt)                     # 0xAD (40 B)
+            transport.flush()                           # BLE: una tanda por ciclo
 
         # ── LED: flash prioritario sobre color base ────────────────────
         if cal_on:

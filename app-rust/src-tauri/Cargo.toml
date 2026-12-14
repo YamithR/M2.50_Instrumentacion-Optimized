@@ -1,6 +1,6 @@
 [package]
 name = "m250-daq"
-version = "2.3.0"
+version = "2.4.0"
 description = "M2.50 DAQ — control y calibración del torreta"
 authors = ["Yamith Romero"]
 edition = "2021"
@@ -14,6 +14,10 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serialport = "4"
+btleplug = "0.11"
+tokio = { version = "1", features = ["rt", "time"] }
+futures = "0.3"
+uuid = "1"
 
 [profile.release]
 opt-level = 3

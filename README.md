@@ -389,6 +389,36 @@ cambias la pantalla del C3, regenera las referencias con
 Los paneles se arrastran por la cabecera y se redimensionan por el borde o la
 esquina; "Restablecer" recupera la disposición inicial.
 
+### Conexión por Bluetooth (app 2.4.0 o posterior)
+
+La app puede hablar con el S3 por cable USB **o por Bluetooth LE**. Por los dos
+canales pasan los mismos datos y comandos, y la interfaz funciona igual. El
+Bluetooth usa un servicio "UART por BLE" (Nordic UART Service) en
+`firmware/ble_link.py`; HID, ESP-NOW y la calibración no cambian.
+
+1. **PIN.** Cambia `BLE_PIN` en `firmware/config.py` (6 dígitos, por defecto
+   `123456`) y flashea el S3, que se anuncia como `M250-S3`.
+2. **Emparejar una vez.** En Windows: Configuración › Bluetooth y dispositivos
+   › Agregar dispositivo › Bluetooth › `M250-S3`, e introduce el PIN. Las claves
+   se guardan en el S3 (`ble_keys.json`). Si borras ese archivo o cambias el PIN,
+   quita el dispositivo en Windows y vuelve a emparejar.
+3. **Conectar.** En la app elige "Bluetooth (M250-S3)" en el selector de
+   conexión y pulsa Conectar. La app recuerda la elección.
+
+Reglas:
+
+- **Sin emparejar no hay acceso.** El S3 no acepta comandos ni envía datos a un
+  equipo que no esté emparejado con el PIN.
+- **El USB tiene prioridad.** Si la app conecta por cable, el Bluetooth se corta
+  y deja de anunciarse. Vuelve cuando la app se despide (comando `0x0C`) o deja
+  de enviar su latido (`0x0D`, cada 1 s) durante 3 s, por ejemplo si se
+  desenchufa el cable.
+- **Corte del Bluetooth.** Si el enlace se cae sin despedida, el S3 lo trata
+  como una despedida: suelta los sensores forzados y vuelve a anunciarse.
+- **LED.** Azul: USB. Magenta: Bluetooth.
+- **Radio compartida.** ESP-NOW y Bluetooth comparten la radio del S3. Si notas
+  pérdidas hacia el C3, pon `BLE_ENABLED = False` en `config.py`.
+
 ---
 
 ## Fases de Implementación

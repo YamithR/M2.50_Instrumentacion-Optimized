@@ -94,13 +94,16 @@ function fitCanvas(cv) {
 }
 
 // ── Enlace ────────────────────────────────────────────────────────────────
+// El enlace con el S3 puede ser USB o Bluetooth: para la interfaz es el mismo
+// modo "usb" (hardware real); el detalle dice el puerto o "Bluetooth".
+const BLE_PORT = "@ble";
 const LINK_TEXT = {
   connecting: ["Buscando…", "pill-warn"],
-  connected: ["USB conectado", "pill-usb"],
-  stale: ["USB sin datos", "pill-warn"],
+  connected: ["Conectado", "pill-usb"],
+  stale: ["Sin datos", "pill-warn"],
   simulator: ["Simulador", "pill-sim"],
   failed: ["Sin enlace", "pill-err"],
-  lost: ["USB perdido", "pill-err"],
+  lost: ["Enlace perdido", "pill-err"],
   stopped: ["Desconectado", "pill-off"],
 };
 
@@ -120,7 +123,7 @@ function setLink(link) {
   pill.title = pill.textContent;
   pill.className = `pill ${cls}`;
   $("btnUsb").textContent = (S.mode === "usb" || link.status === "connecting")
-    ? "Desconectar" : "Conectar USB";
+    ? "Desconectar" : "Conectar";
   $("btnSim").textContent = S.mode === "sim" ? "Detener simulador" : "Simulador";
   $("btnSim").classList.toggle("on", S.mode === "sim");
   $("simNotice").style.display = S.mode === "sim" ? "none" : "";
@@ -497,10 +500,12 @@ function loop(ts) {
 async function refreshPorts() {
   const ports = (await call("ports")).value || [];
   const sel = $("portSel");
-  const prev = sel.value;
+  // Se recuerda la elección entre sesiones (p. ej. siempre Bluetooth)
+  const prev = sel.options.length ? sel.value : localStorage.getItem("m250.port") || "";
   sel.innerHTML = "";
-  sel.add(new Option("Auto", ""));
+  sel.add(new Option("USB auto", ""));
   ports.forEach((p) => sel.add(new Option(p, p)));
+  sel.add(new Option("Bluetooth (M250-S3)", BLE_PORT));
   if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
 }
 
@@ -509,7 +514,9 @@ async function onUsbClick() {
     await call("disconnect");
     return;
   }
-  await call("connect_usb", { port: $("portSel").value || null });
+  const port = $("portSel").value;
+  if (port === BLE_PORT) await call("connect_ble");
+  else await call("connect_usb", { port: port || null });
 }
 
 async function onSimClick() {
@@ -715,6 +722,7 @@ async function init() {
 
   S.style = (await call("get_c3_style")).value ?? 0;
   await refreshPorts();
+  $("portSel").addEventListener("change", (e) => localStorage.setItem("m250.port", e.target.value));
   requestAnimationFrame(loop);
 }
 

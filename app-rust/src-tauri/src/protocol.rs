@@ -20,6 +20,7 @@ pub const CMD_ENC_H: u8 = 0x03;
 pub const CMD_ENC_V: u8 = 0x04;
 pub const CMD_C3_STYLE: u8 = 0x0B;
 pub const CMD_HOST_BYE: u8 = 0x0C;
+pub const CMD_KEEPALIVE: u8 = 0x0D;
 pub const MIRROR_MAGIC: u8 = 0xAD;
 pub const MIRROR_SIZE: usize = 40;
 pub const STATUS_MAGIC: u8 = 0xC3;
@@ -338,6 +339,12 @@ pub fn build_host_bye() -> Vec<u8> {
     vec![CMD_MAGIC, CMD_HOST_BYE, 0]
 }
 
+/// Latido de la app (1 s). El S3 no hace nada con él salvo anotar que la app
+/// sigue al otro lado del USB.
+pub fn build_keepalive() -> Vec<u8> {
+    vec![CMD_MAGIC, CMD_KEEPALIVE, 0]
+}
+
 /// CPR no cabe en un byte: se envían HI y LO. El firmware lo aplica con LO.
 pub fn build_cal_cpr(axis_h: bool, cpr: u32) -> Vec<u8> {
     let cpr = cpr.clamp(1, 65535) as u16;
@@ -407,6 +414,32 @@ mod tests {
         let mut p = FrameParser::default();
         assert!(p.feed(&raw[..7]).is_empty());
         assert_eq!(p.feed(&raw[7..]).len(), 1);
+    }
+
+    /// Por Bluetooth el stream llega en notificaciones de tamaño MTU-3 (20 B
+    /// sin negociar): los frames quedan partidos en cualquier punto.
+    #[test]
+    fn parser_reassembles_ble_sized_chunks() {
+        let mut stream = Vec::new();
+        for i in 0..30 {
+            stream.extend(frame_bytes(0x01, i, -i, i as u16, 50));
+            stream.extend(mirror_bytes(0x00, &[]));
+        }
+        for chunk in [1usize, 7, 20, 61, 244] {
+            let mut p = FrameParser::default();
+            let mut frames = 0;
+            let mut mirrors = 0;
+            for part in stream.chunks(chunk) {
+                for it in p.feed(part) {
+                    match it {
+                        Item::Frame(_) => frames += 1,
+                        Item::C3(_) => mirrors += 1,
+                        _ => {}
+                    }
+                }
+            }
+            assert_eq!((frames, mirrors), (30, 30), "trozos de {chunk} B");
+        }
     }
 
     #[test]

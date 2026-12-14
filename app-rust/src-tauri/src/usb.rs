@@ -11,14 +11,16 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serialport::{ClearBuffer, SerialPort, SerialPortType};
 
-use crate::protocol::{build_host_bye, FrameParser, Item, HANDSHAKE, HANDSHAKE_ACK};
+use crate::protocol::{build_host_bye, build_keepalive, FrameParser, Item, HANDSHAKE, HANDSHAKE_ACK};
 
 /// Espressif, CP210x, CH340, FTDI: se prueban primero.
 const ESP32_VIDS: [u16; 4] = [0x303A, 0x10C4, 0x1A86, 0x0403];
 const BAUD: u32 = 115_200;
 const HANDSHAKE_WINDOW: Duration = Duration::from_secs(3);
 /// Sin un solo paquete válido durante este tiempo → "stale" y nuevo handshake.
-const SILENCE: Duration = Duration::from_millis(1000);
+pub const SILENCE: Duration = Duration::from_millis(1000);
+/// Latido hacia el S3 (firmware: config.USB_IDLE_MS = 3 s).
+const KEEPALIVE: Duration = Duration::from_millis(1000);
 
 /// Evento que sale del hilo de E/S hacia la interfaz.
 #[derive(Clone, Debug)]
@@ -91,27 +93,39 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// Hilo de enlace genérico (USB o Bluetooth): `body` recibe la cola de
+    /// comandos, la bandera de parada y la de "handshake hecho". Antes espera
+    /// al hilo anterior (`after`) para que el puerto o el dispositivo queden libres.
+    pub fn spawn<F>(name: &str, after: Option<JoinHandle<()>>, body: F) -> Connection
+    where
+        F: FnOnce(Receiver<Vec<u8>>, Arc<AtomicBool>, Arc<AtomicBool>) + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let up = Arc::new(AtomicBool::new(false));
+        let (stop_thread, up_thread) = (stop.clone(), up.clone());
+        let thread = thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                if let Some(old) = after {
+                    let _ = old.join();
+                }
+                body(rx, stop_thread, up_thread)
+            })
+            .expect("no se pudo crear el hilo del enlace");
+        Connection {
+            tx,
+            stop,
+            up,
+            thread: Some(thread),
+        }
+    }
+}
+
 /// Lanza el hilo de conexión. `hello` se envía justo tras el handshake.
 pub fn connect(port: Option<String>, hello: Vec<Vec<u8>>, after: Option<JoinHandle<()>>, emit: Emit) -> Connection {
-    let (tx, rx) = mpsc::channel::<Vec<u8>>();
-    let stop = Arc::new(AtomicBool::new(false));
-    let up = Arc::new(AtomicBool::new(false));
-    let (stop_thread, up_thread) = (stop.clone(), up.clone());
-    let thread = thread::Builder::new()
-        .name("usb-link".into())
-        .spawn(move || {
-            if let Some(old) = after {
-                let _ = old.join();
-            }
-            run(port, hello, rx, stop_thread, up_thread, emit)
-        })
-        .expect("no se pudo crear el hilo USB");
-    Connection {
-        tx,
-        stop,
-        up,
-        thread: Some(thread),
-    }
+    Connection::spawn("usb-link", after, move |rx, stop, up| run(port, hello, rx, stop, up, emit))
 }
 
 fn run(
@@ -205,8 +219,17 @@ fn read_loop(serial: &mut dyn SerialPort, name: &str, rx: &Receiver<Vec<u8>>, st
     let mut chunk = [0u8; 256];
     let mut last_item = Instant::now();
     let mut last_probe = Instant::now();
+    let mut last_beat = Instant::now();
     let mut stale = false;
     while !stop.load(Ordering::SeqCst) {
+        // Latido: el S3 sabe que la app USB sigue viva; si calla (cable
+        // suelto sin despedida) vuelve a ofrecer el Bluetooth.
+        if last_beat.elapsed() >= KEEPALIVE {
+            last_beat = Instant::now();
+            if serial.write_all(&build_keepalive()).is_err() {
+                return;
+            }
+        }
         loop {
             match rx.try_recv() {
                 Ok(data) => {

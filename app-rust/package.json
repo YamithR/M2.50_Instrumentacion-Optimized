@@ -1,6 +1,6 @@
 {
   "name": "m250-daq",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "private": true,
   "description": "M2.50 DAQ (Tauri 2)",
   "scripts": {

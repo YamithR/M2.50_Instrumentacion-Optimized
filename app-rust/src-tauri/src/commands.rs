@@ -1,6 +1,7 @@
 //! Estado compartido y comandos Tauri que llama la interfaz.
 //!
-//! El modo es exclusivo: o hay conexión USB o hay simulador.
+//! El modo es exclusivo: o hay enlace con el S3 (USB o Bluetooth, el mismo
+//! `Connection` en `Backend.usb`) o hay simulador.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::ble;
 use crate::calibration as cal;
 use crate::protocol::{self, Item};
 use crate::sim::{self, Sim};
@@ -222,6 +224,17 @@ pub fn connect_usb(app: AppHandle, state: State<AppState>, port: Option<String>)
     // El estilo guardado se sincroniza con el S3 en cuanto haya enlace
     let hello = vec![protocol::build_c3_style(b.c3_style)];
     b.usb = Some(usb::connect(port, hello, after, emitter(&app, &state)));
+    Ok(())
+}
+
+/// Igual que `connect_usb`, pero por Bluetooth LE (S3 emparejado con PIN).
+#[tauri::command]
+pub fn connect_ble(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+    let mut b = state.lock();
+    stop_all(&mut b, &state);
+    let after = b.retired.take();
+    let hello = vec![protocol::build_c3_style(b.c3_style)];
+    b.usb = Some(ble::connect(hello, after, emitter(&app, &state)));
     Ok(())
 }
 
